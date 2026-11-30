@@ -15,8 +15,10 @@
  * in the side rail (`"only"`), off the DocType's own `read_only` flag rather
  * than a hand-picked field list.
  */
+import { ref, watchEffect } from 'vue'
 import { controlFor, fieldState } from '@frappe-vue-sdk/vue'
 import { isWide } from '@/lib/formSections'
+import { FRM_KEY } from '@/lib/formEnhance'
 
 const props = defineProps({
   frm: { type: Object, required: true },
@@ -25,6 +27,14 @@ const props = defineProps({
   /** Fields made read-only by the backend wizard layout: still shown on an
    *  "exclude" card, as read-only, rather than dropped like a calculated field. */
   keepReadOnly: { type: Array, default: () => [] }
+})
+
+// One page can show fields from two frms (the Customer step: order and
+// quotation header). Tagging the root lets formEnhance check a Link against
+// the frm that actually drew it.
+const rootEl = ref(null)
+watchEffect(() => {
+  if (rootEl.value) rootEl.value[FRM_KEY] = props.frm
 })
 
 function fieldDf(fieldname) {
@@ -62,7 +72,7 @@ function setWrapper(fieldname) {
 </script>
 
 <template>
-  <div class="job-grid">
+  <div ref="rootEl" class="job-grid">
     <template v-for="fieldname in fields" :key="fieldname">
       <template v-if="isVisible(fieldname)">
         <div :class="{ 'job-grid-wide': isWide(fieldDf(fieldname)) }">

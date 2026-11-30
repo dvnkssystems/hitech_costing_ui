@@ -344,6 +344,26 @@
   color: var(--ht-danger);
 }
 
+/* A Link holding typed text that matches no record (src/lib/formEnhance.js,
+   `settleTypedLinks`): it would save blank, so say so under the box. */
+.frappe-form .control.link-unresolved > span:first-child {
+  color: var(--ht-danger);
+  opacity: 1;
+}
+
+.frappe-form .control.link-unresolved input {
+  border-color: var(--ht-danger);
+  background: var(--ht-danger-tint);
+}
+
+.frappe-form .control.link-unresolved::after {
+  content: 'No match — pick one from the suggestions list';
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ht-danger);
+}
+
 /* Required *and* still empty — the field actually blocking the save, or the
    report run. Tinted rather than outlined-red-on-focus so it reads at a glance
    without shouting on a form full of them. */

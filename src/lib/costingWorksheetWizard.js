@@ -114,6 +114,10 @@ export const ITEM_STEPS = [
       'paint_make',
       'dft_internal',
       'dft_external',
+      // Real paint area off the drawing: replaces the plain-box estimate when
+      // entered. CRG fins make the box 6-12x too small (Simran, 30 Nov 2026).
+      'internal_surface_area_actual_sqm',
+      'external_surface_area_actual_sqm',
       'accessory_surface_internal_sqm',
       'accessory_surface_external_sqm',
       'internal_paint_price_sqm',
@@ -121,7 +125,9 @@ export const ITEM_STEPS = [
       'derived_internal_paint_cost',
       'derived_external_paint_cost',
       'total_paint_cost',
-      'paint_cost_inr_kg'
+      'paint_cost_inr_kg',
+      'hdg_required',
+      'galvanizing_cost_inr_kg'
     ]
   },
   {
@@ -152,7 +158,9 @@ export const ITEM_STEPS = [
       'repair_maintenance_inr_kg',
       'energy_utilities_inr_kg',
       'total_processing_cost_inr_kg',
-      'labour_cost_inr_kg'
+      'labour_cost_inr_kg',
+      // Item Price, CRG weight band, derived rate or manual override.
+      'labour_rate_basis'
     ]
   },
   {

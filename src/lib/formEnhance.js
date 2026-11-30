@@ -1,5 +1,8 @@
 /**
- * Two affordances the SDK's controls leave out, added to rendered forms.
+ * Affordances the SDK's controls leave out, added to rendered forms.
+ *
+ *  - **Typed Link text that was never picked** is matched to its record or
+ *    flagged — see `settleTypedLinks` below.
  *
  *  - **A clear (×) button on Link fields.** `ControlLink` renders only an
  *    open-document arrow, so the sole way to empty a Link is to select its text
@@ -164,6 +167,132 @@ function syncClear(label, frm) {
   wrap.insertBefore(button, openBtn ?? null)
 }
 
+/* ── Typed-but-not-picked Link text ─────────────────────────────────────── */
+
+/**
+ * The SDK's `ControlLink` only sets a value when a suggestion is picked.
+ * Typing a name and moving on leaves the text in the box but the field's
+ * value unchanged — so it saves blank (Paint Brand Item) or as whatever it
+ * held before, with nothing on screen to say so (Simran, 30 Nov 2026).
+ *
+ * When the box loses focus, typed text that exactly matches one record (its
+ * name, or the label / description the picker shows, ignoring case) is
+ * picked for the user. Anything else marks the field, and `settleTypedLinks`
+ * — which every wizard save runs first — refuses the save, naming it.
+ */
+const UNRESOLVED_CLASS = 'link-unresolved'
+const RESOLVE_DELAY_MS = 200
+
+/** Property a field container (WizardStep's root) carries its frm under, for
+ *  pages that render fields from more than one frm. */
+export const FRM_KEY = '__hitechFrm'
+
+/** The frm that drew `label`: its tagged container's, else `fallback`. */
+function frmFor(label, fallback) {
+  for (let el = label.parentElement; el; el = el.parentElement) {
+    if (el[FRM_KEY]) return el[FRM_KEY]
+  }
+  return fallback
+}
+
+/** The field's `set_query` filters, the same way the SDK's own search reads them. */
+function linkQuery(frm, fieldname) {
+  const getQuery = frm?.fields_dict?.[fieldname]?.get_query
+  if (!getQuery) return {}
+  const query = typeof getQuery === 'function' ? getQuery(frm.doc, String(frm.doc.doctype), String(frm.doc.name)) : getQuery
+  return query && typeof query === 'object' ? { ...query } : {}
+}
+
+/** The one record `typed` names exactly, or null when none or several do. */
+async function exactMatch(frm, fieldname, doctype, typed) {
+  const rows = await frm.frappe.xcall('frappe.desk.search.search_link', {
+    ...linkQuery(frm, fieldname),
+    doctype,
+    txt: typed,
+    reference_doctype: frm.doc.doctype,
+    page_length: 20
+  })
+  const want = typed.toLowerCase()
+  const names = (Array.isArray(rows) ? rows : [])
+    .filter((row) => {
+      const value = String(row.value ?? row.name ?? '')
+      const shown = [value, row.label, ...String(row.description ?? '').split(',')]
+      return shown.some((text) => String(text ?? '').trim().toLowerCase() === want)
+    })
+    .map((row) => String(row.value ?? row.name))
+  const unique = [...new Set(names)]
+  return unique.length === 1 ? unique[0] : null
+}
+
+function markUnresolved(label, unresolved) {
+  label.classList.toggle(UNRESOLVED_CLASS, unresolved)
+  const input = label.querySelector('input')
+  if (unresolved) input?.setAttribute('aria-invalid', 'true')
+  else input?.removeAttribute('aria-invalid')
+}
+
+/**
+ * Settle one Link control: nothing to do when its text matches its value;
+ * pick the exact match when there is one; otherwise mark it. Returns the
+ * problem ({ label, typed }) or null.
+ */
+async function settleLink(label, frm) {
+  const fieldname = label.dataset?.fieldname
+  const df = frm?.fields_dict?.[fieldname]?.df
+  const input = label.querySelector('input')
+  // Only Link fields of this frm: a label from another form on the page is
+  // not this frm's to judge.
+  if (!df || df.fieldtype !== 'Link' || !df.options || !input || input.disabled || input.readOnly) return null
+
+  const typed = input.value.trim()
+  const current = String(frm.doc?.[fieldname] ?? '')
+  if (!typed || typed === current) {
+    markUnresolved(label, false)
+    return null
+  }
+
+  let match = null
+  try {
+    match = await exactMatch(frm, fieldname, df.options, typed)
+  } catch {
+    match = null
+  }
+  // The user may have picked a suggestion or kept typing while this ran.
+  if (input.value.trim() !== typed) return null
+  if (match) {
+    if (match !== current) await frm.set_value(fieldname, match)
+    input.value = match
+    markUnresolved(label, false)
+    return null
+  }
+  markUnresolved(label, true)
+  const name = label.querySelector('span')?.textContent?.replace(/\s*\*\s*$/, '').trim() || df.label || fieldname
+  return { label: name, typed }
+}
+
+/**
+ * Settle every Link in `root` that belongs to `frm`. Resolves to the fields
+ * still holding text that matches no record — the caller refuses to save
+ * while any are left. Hidden (v-show) steps are included: the text a user
+ * typed two steps back is still in its box.
+ */
+export async function settleTypedLinks(root, frm) {
+  if (!root) return []
+  const problems = []
+  for (const label of root.querySelectorAll('label.control-link')) {
+    const problem = await settleLink(label, frmFor(label, frm))
+    if (problem) problems.push(problem)
+  }
+  return problems
+}
+
+/** The message for `settleTypedLinks`'s problems, or '' when there are none. */
+export function typedLinksMessage(problems) {
+  if (!problems?.length) return ''
+  const fields = problems.map((p) => `${p.label} ("${p.typed}")`).join(', ')
+  return `Pick from the suggestions list: ${fields} — typed text that doesn't match a record isn't saved.`
+}
+
 /* ── Install ────────────────────────────────────────────────────────────── */
 
 /**
@@ -209,9 +338,25 @@ export function installFormEnhancements(root, getFrm) {
     const current = frm()
     syncRequired(label, current)
     if (label.matches(LINK_SELECTOR)) syncClear(label, current)
+    // Editing again: the old verdict no longer applies until the next blur.
+    if (event.type === 'input' && label.classList.contains(UNRESOLVED_CLASS)) markUnresolved(label, false)
   }
   root.addEventListener('input', onEdit, true)
   root.addEventListener('change', onEdit, true)
+
+  // Leaving a Link box. Delayed so a suggestion picked with the mouse lands
+  // first; `settleLink` then sees text and value agree and does nothing.
+  const timers = new Set()
+  const onLeave = (event) => {
+    const label = event.target.closest?.('label.control-link')
+    if (!label || event.target.tagName !== 'INPUT') return
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      if (label.isConnected) settleLink(label, frmFor(label, frm()))
+    }, RESOLVE_DELAY_MS)
+    timers.add(timer)
+  }
+  root.addEventListener('focusout', onLeave, true)
 
   syncAll()
 
@@ -219,7 +364,10 @@ export function installFormEnhancements(root, getFrm) {
     observer.disconnect()
     root.removeEventListener('input', onEdit, true)
     root.removeEventListener('change', onEdit, true)
+    root.removeEventListener('focusout', onLeave, true)
+    for (const timer of timers) clearTimeout(timer)
     for (const button of root.querySelectorAll(`.${CLEAR_CLASS}`)) button.remove()
+    for (const label of root.querySelectorAll(`.${UNRESOLVED_CLASS}`)) markUnresolved(label, false)
     for (const label of root.querySelectorAll(`.${REQD_CLASS}, .${EMPTY_CLASS}`)) {
       label.classList.remove(REQD_CLASS, EMPTY_CLASS)
       label.removeAttribute('aria-required')

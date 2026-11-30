@@ -75,7 +75,7 @@ EXIM_DATE_FIELDS,
 import { call, metaFetcher, hasBackend } from '@/lib/frappe'
 import { downloadRecordPdf } from '@/lib/rowActions'
 import { db } from '@/lib/frappeDb'
-import { installFormEnhancements } from '@/lib/formEnhance'
+import { installFormEnhancements, settleTypedLinks, typedLinksMessage } from '@/lib/formEnhance'
 import { installRouting, renderTextEditorsAsHtml, listRouteFor } from '@/lib/frappeRouting'
 import { nativeClientScripts, flt } from '@/lib/clientScripts'
 import {
@@ -991,6 +991,11 @@ async function saveProgress() {
   stepSaveError.value = ''
   stepSaveMessage.value = ''
   try {
+    const linkError = await typedLinkError()
+    if (linkError) {
+      stepSaveError.value = linkError
+      return
+    }
     // A new quotation becomes a draft Quotation on its first Save (once a
     // customer is picked), so it has its real ID from then on.
     const headerIsLocal = Boolean(quotationHeaderFrm.value?.is_new?.())
@@ -1007,7 +1012,11 @@ async function saveProgress() {
       if (relink) item.frm.doc.draft_quotation = quotationName.value
       if (!relink && !item.frm.is_new() && !item.frm.is_dirty?.()) continue
       await item.frm.save()
-      markSaved(item.frm)
+      try {
+        markSaved(item.frm)
+      } catch (e) {
+        throw new Error(`${itemLabel(item, items.value.indexOf(item))}: ${e.message}`)
+      }
     }
     if (linkItems) await syncDraftQuotationItems()
     if (quotationName.value && !headerIsLocal && !linkItems) await quotationHeaderFrm.value.save()
@@ -2462,6 +2471,12 @@ const currentFrm = computed(() => {
   if (['address', 'exim', 'terms'].includes(activePageStep.value)) return quotationHeaderFrm.value
   return null
 })
+/** Text typed into a Link on the current page but never picked would save
+ *  blank, or as the field's old value -- `settleTypedLinks` picks an exact
+ *  match where there is one. '' when nothing is left; else why not to save. */
+async function typedLinkError() {
+  return typedLinksMessage(await settleTypedLinks(wizardEl.value, currentFrm.value))
+}
 watch(wizardEl, (el) => {
   teardownEnhancements?.()
   teardownEnhancements = el ? installFormEnhancements(el, () => currentFrm.value) : null
@@ -3340,8 +3355,20 @@ watch(quotationName, scheduleDraftSave)
  * save-if-needed guard, in particular) would re-`save()` an already-saved
  * item on every call — sent with a stale `__islocal: 1` in the payload, that
  * risks the server treating it as a fresh insert instead of an update.
- * Called once, right after a save actually succeeds. */
+ * Called once, right after a save actually succeeds.
+ *
+ * "Succeeds" is checked, not assumed: the SDK's `save()` returns quietly,
+ * without an error, when a client `validate` hook aborts. The worksheet then
+ * still has its `New Costing Worksheet (…)` placeholder name, and marking it
+ * saved anyway made the wizard say "Saved" and treat the item as stored --
+ * a new item that vanished on reload (Simran, 30 Nov 2026). */
 function markSaved(frm) {
+  const name = String(frm.doc?.name ?? '')
+  if (!name || name.startsWith(`New ${frm.doctype}`)) {
+    throw new Error(
+      "This costing sheet wasn't saved — nothing reached the server. Check its fields and save again."
+    )
+  }
   frm.doc.__islocal = 0
   frm.doc.__unsaved = 0
 }
@@ -3426,6 +3453,12 @@ async function itemNext() {
   if (!item) return
   item.stepError = ''
   showRequired.value = true
+
+  const linkError = await typedLinkError()
+  if (linkError) {
+    item.stepError = linkError
+    return
+  }
 
   const step = ITEM_STEPS[item.activeStepIndex]
   if (GATED_STEP_INDEXES.has(item.activeStepIndex) && !stepIsComplete(item.frm, step, fieldState)) {
@@ -4184,9 +4217,15 @@ watch(() => props.quotation, load)
                   </template>
                 </div>
 
-                <aside v-if="activeItemHasDerived" class="qw-derived">
+                <!-- A refused recalculation leaves every figure at its last good
+                     value; greyed and labelled so they aren't read as current
+                     (Simran, 30 Nov 2026). -->
+                <aside v-if="activeItemHasDerived" class="qw-derived" :class="{ 'qw-derived--stale': activeItemRecalcError }">
                   <div class="qw-derived__eyebrow">Calculated</div>
-                  <div class="qw-derived__hint">Recalculates live as you edit this step's fields.</div>
+                  <div v-if="activeItemRecalcError" class="qw-derived__hint qw-derived__hint--stale" role="status">
+                    Out of date — these are from the last calculation that worked. Fix the error above to update them.
+                  </div>
+                  <div v-else class="qw-derived__hint">Recalculates live as you edit this step's fields.</div>
                   <div class="qw-derived__rows">
                     <div v-for="row in activeItemDerivedRows" :key="row.label" class="qw-derived__row" :class="{ 'qw-derived__row--low': row.low }">
                       <span class="qw-derived__k">{{ row.label }}</span>
@@ -5864,6 +5903,14 @@ watch(() => props.quotation, load)
   font: 400 12px/17px 'Nunito', system-ui, sans-serif;
   color: var(--qw-faint);
   margin: 5px 0 14px;
+}
+
+.qw-derived__hint--stale {
+  color: var(--ht-danger);
+}
+
+.qw-derived--stale .qw-derived__rows {
+  opacity: 0.45;
 }
 
 .qw-derived__rows {
