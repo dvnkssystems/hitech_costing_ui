@@ -8,7 +8,7 @@ import ActivityDrawer from '@/components/ActivityDrawer.vue'
 import { fetchLayoutMap, formLayoutFor } from '@/lib/layouts'
 import { call, uploadFile, metaFetcher, hasBackend } from '@/lib/frappe'
 import { openPrintView } from '@/lib/print'
-import { installFormEnhancements } from '@/lib/formEnhance'
+import { installFormEnhancements, settleTypedLinks, typedLinksMessage } from '@/lib/formEnhance'
 import { installRouting, renderTextEditorsAsHtml, formRouteFor, listRouteFor } from '@/lib/frappeRouting'
 import { nativeClientScripts } from '@/lib/clientScripts'
 import {
@@ -135,6 +135,25 @@ watch(formEl, (el) => {
 })
 onBeforeUnmount(() => teardownEnhancements?.())
 
+/** Text typed into a Link but never picked would reach the server as a
+ *  blank field ("Value missing for Tank Type") on the toolbar's first Save --
+ *  only blur flagged it before (Simran, 1 Dec 2026). Save / Submit now settle
+ *  every Link first, as the wizard's Save does; a throw here is shown by
+ *  FormToolbar's own error handling. */
+function guardTypedLinks(target) {
+  for (const method of ['save', 'savesubmit']) {
+    const original = target?.[method]
+    if (typeof original !== 'function' || original.__linkGuard) continue
+    const guarded = async function (...args) {
+      const message = typedLinksMessage(await settleTypedLinks(formEl.value, target))
+      if (message) throw new Error(message)
+      return original.apply(this, args)
+    }
+    guarded.__linkGuard = true
+    target[method] = guarded
+  }
+}
+
 /** Open the DocType's default print format in a new tab. */
 function onPrint() {
   if (!savedName.value) return
@@ -193,6 +212,7 @@ async function load() {
     // The SDK's Amend calls a server method that does not exist; replace it
     // with the client-side copy Frappe actually performs. See lib/mappedDoc.
     installAmend(result.frm, router)
+    guardTypedLinks(result.frm)
     frm.value = coerceTableFields(result.frm)
   } catch (e) {
     error.value = e?.message ?? String(e)
