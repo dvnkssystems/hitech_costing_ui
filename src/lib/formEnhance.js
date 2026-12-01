@@ -204,14 +204,24 @@ function linkQuery(frm, fieldname) {
 }
 
 /** The one record `typed` names exactly, or null when none or several do. */
+const SEARCH_TIMEOUT_MS = 3000
+
 async function exactMatch(frm, fieldname, doctype, typed) {
-  const rows = await frm.frappe.xcall('frappe.desk.search.search_link', {
-    ...linkQuery(frm, fieldname),
-    doctype,
-    txt: typed,
-    reference_doctype: frm.doc.doctype,
-    page_length: 20
-  })
+  // A slow or failed search counts as "no match": the user is told to pick a
+  // suggestion instead of watching Save hang.
+  let timer
+  const rows = await Promise.race([
+    frm.frappe.xcall('frappe.desk.search.search_link', {
+      ...linkQuery(frm, fieldname),
+      doctype,
+      txt: typed,
+      reference_doctype: frm.doc.doctype,
+      page_length: 20
+    }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('search_link timed out')), SEARCH_TIMEOUT_MS)
+    })
+  ]).finally(() => clearTimeout(timer))
   const want = typed.toLowerCase()
   const names = (Array.isArray(rows) ? rows : [])
     .filter((row) => {
@@ -251,6 +261,12 @@ async function settleLink(label, frm) {
     return null
   }
 
+  // Already checked and refused for this exact text (on blur): refuse again
+  // without another round trip, so Save stops at once.
+  if (label.classList.contains(UNRESOLVED_CLASS) && label.__refusedText === typed) {
+    return { label: fieldLabel(label, df, fieldname), typed }
+  }
+
   let match = null
   try {
     match = await exactMatch(frm, fieldname, df.options, typed)
@@ -266,8 +282,12 @@ async function settleLink(label, frm) {
     return null
   }
   markUnresolved(label, true)
-  const name = label.querySelector('span')?.textContent?.replace(/\s*\*\s*$/, '').trim() || df.label || fieldname
-  return { label: name, typed }
+  label.__refusedText = typed
+  return { label: fieldLabel(label, df, fieldname), typed }
+}
+
+function fieldLabel(label, df, fieldname) {
+  return label.querySelector('span')?.textContent?.replace(/\s*\*\s*$/, '').trim() || df.label || fieldname
 }
 
 /**
@@ -278,12 +298,9 @@ async function settleLink(label, frm) {
  */
 export async function settleTypedLinks(root, frm) {
   if (!root) return []
-  const problems = []
-  for (const label of root.querySelectorAll('label.control-link')) {
-    const problem = await settleLink(label, frmFor(label, frm))
-    if (problem) problems.push(problem)
-  }
-  return problems
+  const labels = [...root.querySelectorAll('label.control-link')]
+  const results = await Promise.all(labels.map((label) => settleLink(label, frmFor(label, frm))))
+  return results.filter(Boolean)
 }
 
 /** The message for `settleTypedLinks`'s problems, or '' when there are none. */
