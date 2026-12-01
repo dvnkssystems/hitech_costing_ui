@@ -1334,6 +1334,14 @@ watch(() => buildFreightPreviewItems(), scheduleFreightPreview, { deep: true })
 watch(activePageStep, (step) => {
   if (step === 'exim' && quotationHeaderFrm.value) scheduleFreightPreview()
 })
+// A Save error belongs to the page it was raised on: one about Customer stayed
+// on the Costing Sheet page after Next (1 Dec 2026). The exception is "Save
+// item", which saves and then moves on, so its error is shown on the next page.
+let carrySaveErrorToNextPage = false
+watch(activePageStep, () => {
+  if (!carrySaveErrorToNextPage) stepSaveError.value = ''
+  carrySaveErrorToNextPage = false
+})
 
 /** Keeps the Exim step's `hitech_region` (Domestic/Export, what the freight
  *  engine actually reads) mirroring the Customer & Order step's own `region`
@@ -3537,7 +3545,9 @@ async function itemNext() {
         await saveProgress()
       }
     }
+    const pageBefore = activePageStep.value
     pageNext() // last item step — saving it also advances off the Costing Sheet page
+    carrySaveErrorToNextPage = activePageStep.value !== pageBefore && Boolean(stepSaveError.value)
     return
   }
 
