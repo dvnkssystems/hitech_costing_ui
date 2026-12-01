@@ -358,6 +358,23 @@ export function installFormEnhancements(root, getFrm) {
   }
   root.addEventListener('focusout', onLeave, true)
 
+  // Enter with no suggestion highlighted is the SDK's "create a new record
+  // from what I typed" -- a quick-entry dialog for doctypes that allow one
+  // (Tank Type), so a typo plus Create made junk master data, and an exact
+  // name like "crg" offered to create instead of linking (Simran, 30 Nov
+  // 2026). Here it settles the text like leaving the box does. Picking a
+  // highlighted suggestion with Enter, or clicking the Create row on
+  // purpose, still works.
+  const onEnter = (event) => {
+    if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return
+    const label = event.target.closest?.('label.control-link')
+    if (!label || label.querySelector('.link-suggestion.is-active')) return
+    event.preventDefault()
+    event.stopPropagation()
+    settleLink(label, frmFor(label, frm()))
+  }
+  root.addEventListener('keydown', onEnter, true)
+
   syncAll()
 
   return () => {
@@ -365,6 +382,7 @@ export function installFormEnhancements(root, getFrm) {
     root.removeEventListener('input', onEdit, true)
     root.removeEventListener('change', onEdit, true)
     root.removeEventListener('focusout', onLeave, true)
+    root.removeEventListener('keydown', onEnter, true)
     for (const timer of timers) clearTimeout(timer)
     for (const button of root.querySelectorAll(`.${CLEAR_CLASS}`)) button.remove()
     for (const label of root.querySelectorAll(`.${UNRESOLVED_CLASS}`)) markUnresolved(label, false)
