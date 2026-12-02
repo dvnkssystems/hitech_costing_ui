@@ -234,12 +234,17 @@ export function installAmend(frm, router) {
 
     // Frappe refuses a second amendment of the same document — the chain has to
     // stay linear, or two drafts both claim to supersede the same cancelled doc.
-    const already = await frm.frappe
+    // `is_document_amended` returns the amendment's name, or None when there is
+    // none. Frappe sends no `message` for None, so `call()` hands back the raw
+    // `{}` response — truthy, which refused every Amend with "already been
+    // amended (see [object Object])" (Simran, 2 Dec 2026). Only a name counts.
+    const result = await frm.frappe
       .call('frappe.client.is_document_amended', {
         doctype: frm.doctype,
         docname: frm.doc.name
       })
       .catch(() => null)
+    const already = typeof result === 'string' && result ? result : null
     if (already) {
       throw new Error(
         `${frm.doc.name} has already been amended (see ${already}). A cancelled document can only be amended once.`
