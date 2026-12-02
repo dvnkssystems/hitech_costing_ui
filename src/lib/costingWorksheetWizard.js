@@ -122,6 +122,9 @@ export const ITEM_STEPS = [
       'accessory_surface_external_sqm',
       'internal_paint_price_sqm',
       'external_paint_price_sqm',
+      // Read-only, from the Tank Type: 30% Flat Wall / Pad, 0% CRG (client,
+      // 2 Dec 2026). Shown so the paint cost can be checked by hand.
+      'paint_area_allowance_percent',
       'derived_internal_paint_cost',
       'derived_external_paint_cost',
       'total_paint_cost',

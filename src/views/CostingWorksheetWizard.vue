@@ -926,6 +926,11 @@ function draftQuotationPending() {
  *  see `save_draft_quotation` in the backend's `quotation.py`. */
 async function saveDraftQuotation() {
   const order = orderFrm.value?.doc ?? {}
+  // Clearing Customer on a saved quotation reached the server as `null` and
+  // showed a raw FrappeTypeError with its stack trace (Simran, 2 Dec 2026).
+  if (!String(order.customer ?? '').trim()) {
+    throw new Error('Please fill in Customer on Customer & Order — the quotation needs one.')
+  }
   const name = await call('hitech_costing.quotation.save_draft_quotation', {
     customer: order.customer,
     company: order.company || items.value[0]?.frm.doc?.company || undefined,
