@@ -882,14 +882,37 @@ watch(
 
 const termChecklist = computed(() => {
   const rows = quotationHeaderFrm.value?.doc?.[TERMS_TABLE_FIELD] ?? []
-  return termOptions.value.map((opt) => ({
+  const current = termOptions.value.map((opt) => ({
     key: opt.name,
     text: opt.term_text,
-    row: rows.find((r) => r.term === opt.name) ?? null
+    row: rows.find((r) => r.term === opt.name) ?? null,
+    retired: false
   }))
+  if (!termOptions.value.length) return current
+  // A quote saved before the client's T&C sheet (19 Oct 2026) still holds the
+  // old, now-disabled terms. They print, but only enabled terms were listed,
+  // so they could be neither seen nor unticked (00009: 19 of them ticked).
+  // List them after the current ones, marked retired.
+  const known = new Set(termOptions.value.map((opt) => opt.name))
+  const retired = rows
+    .filter((r) => r.term && !known.has(r.term))
+    .map((r) => ({ key: r.term, text: r.term_text || r.term, row: r, retired: true }))
+  return current.concat(retired)
 })
+const currentTerms = computed(() => termChecklist.value.filter((t) => !t.retired))
+const retiredTerms = computed(() => termChecklist.value.filter((t) => t.retired))
 function toggleTerm(entry) {
-  if (entry.row) entry.row.selected = entry.row.selected ? 0 : 1
+  if (entry.row) {
+    entry.row.selected = entry.row.selected ? 0 : 1
+    return
+  }
+  // A quote whose checklist holds only retired terms (00006 / 00009 / 00010)
+  // has no row for a current term, so ticking one did nothing. Add it.
+  quotationHeaderFrm.value?.add_child?.(TERMS_TABLE_FIELD, {
+    term: entry.key,
+    term_text: entry.text,
+    selected: 1
+  })
 }
 const termsSelectedCount = computed(() => termChecklist.value.filter((t) => t.row?.selected).length)
 
@@ -4925,7 +4948,7 @@ watch(() => props.quotation, load)
           <div class="qw-step-card">
             <h2 class="qw-step-title"><span class="qw-step-title__n">06</span>Terms & Conditions</h2>
             <p class="qw-step-lede">
-              {{ termChecklist.length || 26 }} terms, sensible defaults pre-ticked. Selection is per quote.
+              {{ currentTerms.length || 26 }} terms, sensible defaults pre-ticked. Selection is per quote.
             </p>
             <div v-if="termConflicts.length" class="qw-submit-warnings" role="alert">
               <div class="qw-submit-warnings__title">These terms don't match the quote</div>
@@ -4937,11 +4960,24 @@ watch(() => props.quotation, load)
             <div v-if="termsError" class="qw-step-error">{{ termsError }}</div>
             <p v-else-if="termsLoading" class="qw-step-lede">Loading terms…</p>
             <div v-else class="qw-terms-grid">
-              <label v-for="(entry, i) in termChecklist" :key="entry.key" class="qw-term-item">
+              <label v-for="(entry, i) in currentTerms" :key="entry.key" class="qw-term-item">
                 <input type="checkbox" :checked="entry.row?.selected == 1" @change="toggleTerm(entry)" />
                 <span class="qw-term-item__n">{{ String(i + 1).padStart(2, '0') }}</span>
                 <span class="qw-term-item__text">{{ entry.text }}</span>
               </label>
+            </div>
+            <div v-if="!termsError && !termsLoading && retiredTerms.length" class="qw-terms-retired">
+              <h3 class="qw-terms-notes__title">Retired terms on this quote</h3>
+              <p class="qw-step-lede">
+                From before the client's current T&amp;C sheet. Ticked ones still print — untick any that no longer apply.
+              </p>
+              <div class="qw-terms-grid">
+                <label v-for="entry in retiredTerms" :key="entry.key" class="qw-term-item qw-term-item--retired">
+                  <input type="checkbox" :checked="entry.row?.selected == 1" @change="toggleTerm(entry)" />
+                  <span class="qw-term-item__badge">Retired</span>
+                  <span class="qw-term-item__text">{{ entry.text }}</span>
+                </label>
+              </div>
             </div>
             <div class="qw-terms-notes">
               <h3 class="qw-terms-notes__title">Notes & exclusions</h3>
@@ -5815,6 +5851,25 @@ watch(() => props.quotation, load)
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 4px 28px;
+}
+
+.qw-terms-retired {
+  margin-top: 22px;
+}
+
+.qw-term-item__badge {
+  flex: none;
+  font: 700 10.5px/1 'Nunito', system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.qw-term-item--retired .qw-term-item__text {
+  color: var(--qw-muted);
 }
 
 .qw-term-item {
