@@ -137,6 +137,26 @@ const router = useRouter()
 
 const loading = ref(true)
 const error = ref('')
+/** Lines on the opened quote whose Costing Worksheet belongs to another quote
+ *  (an amendment made before Amend copied the costing, e.g.
+ *  SAL-QTN-2026-00018-1). They can't be loaded as items, and without saying so
+ *  the screen read as lost data (Simran, 2 Dec 2026).
+ *  @type {import('vue').Ref<{idx: number, worksheet: string, quotation: string}[]>} */
+const lockedLines = ref([])
+const copyingLocked = ref(false)
+
+async function copyLockedCosting() {
+  copyingLocked.value = true
+  error.value = ''
+  try {
+    await call('hitech_costing.quotation.copy_locked_worksheets', { name: quotationName.value })
+    // Reload so the copies boot as ordinary items through the normal path.
+    window.location.reload()
+  } catch (e) {
+    error.value = e?.message || String(e)
+    copyingLocked.value = false
+  }
+}
 const live = computed(() => hasBackend)
 
 const orderFrm = shallowRef(null)
@@ -3191,6 +3211,21 @@ async function load() {
       const orderedLines = Array.isArray(quotationHeaderFrm.value.doc?.items)
         ? quotationHeaderFrm.value.doc.items
         : []
+      const unloaded = orderedLines.filter(
+        (line) => line?.costing_worksheet && !linked.some((row) => row.name === line.costing_worksheet)
+      )
+      if (unloaded.length) {
+        const owners = await db.get_list(DOCTYPE, {
+          filters: { name: ['in', unloaded.map((line) => line.costing_worksheet)] },
+          fields: ['name', 'quotation'],
+          limit_page_length: 0
+        })
+        lockedLines.value = unloaded.map((line) => ({
+          idx: line.idx,
+          worksheet: line.costing_worksheet,
+          quotation: owners.find((row) => row.name === line.costing_worksheet)?.quotation || ''
+        }))
+      }
       for (const row of linked) {
         const frm = await bootFrm(DOCTYPE, { name: row.name, scripts: itemScripts(DOCTYPE) })
         const line = orderedLines.find((entry) => entry?.costing_worksheet === row.name) ?? null
@@ -4034,6 +4069,28 @@ watch(() => props.quotation, load)
         <div class="qw-error-banner__title">Could not save</div>
         <div class="qw-error-banner__body">{{ error }}</div>
       </div>
+    </div>
+
+    <div v-if="lockedLines.length" class="qw-notice qw-notice--locked">
+      <div style="min-width:0;">
+        <div v-for="line in lockedLines" :key="line.idx">
+          Line {{ line.idx }}'s costing ({{ line.worksheet }})
+          <template v-if="line.quotation">belongs to quotation {{ line.quotation }}, so it can't be edited here.</template>
+          <template v-else>no longer exists.</template>
+        </div>
+        <div v-if="quotationDocstatus === 0 && lockedLines.some((line) => line.quotation)" class="qw-notice__hint">
+          Copy it into this quotation to revise it — dimensions, paint and commercials carry over, recalculated at today's rates.
+        </div>
+      </div>
+      <button
+        v-if="quotationDocstatus === 0 && lockedLines.some((line) => line.quotation)"
+        type="button"
+        class="qw-next-btn"
+        :disabled="copyingLocked"
+        @click="copyLockedCosting"
+      >
+        {{ copyingLocked ? 'Copying…' : 'Copy costing into this quotation' }}
+      </button>
     </div>
 
     <div v-if="loading" class="qw-loading">Loading…</div>
@@ -5219,6 +5276,16 @@ watch(() => props.quotation, load)
   margin-bottom: 18px;
   font-size: 13px;
   color: var(--qw-primary-dark);
+}
+
+.qw-notice--locked {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.qw-notice__hint {
+  margin-top: 4px;
+  color: var(--qw-muted);
 }
 
 .qw-error-banner {
