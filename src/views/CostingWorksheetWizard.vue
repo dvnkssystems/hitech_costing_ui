@@ -69,6 +69,8 @@ EXIM_DATE_FIELDS,
   costingInputsError,
   plainError,
   minDealPriceForMargin,
+  paintAreaCharged,
+  accessoryCostShare,
   pureMarginError,
   MIN_PURE_MARGIN_PERCENT
 } from '@/lib/costingWorksheetWizard'
@@ -4284,6 +4286,30 @@ watch(() => props.quotation, load)
                           Tank Weight + Accessory Weight always add up to the Total Finished Weight
                           (<strong>{{ Number(activeItem.frm.doc.total_weight_kg).toLocaleString('en-IN') }} kg</strong>) —
                           change one and the other is recalculated as the remainder.
+                        </p>
+                        <!-- The area fields are before the paint allowance; say what
+                             paint is actually charged on (3 Dec 2026). -->
+                        <p
+                          v-if="(step.key === 'dimensions' || step.key === 'paint') && paintAreaCharged(activeItem.frm)"
+                          class="qw-margin-hint"
+                        >
+                          Paint is charged on
+                          <strong>{{ paintAreaCharged(activeItem.frm).internal.toFixed(2) }} sqm internal</strong> and
+                          <strong>{{ paintAreaCharged(activeItem.frm).external.toFixed(2) }} sqm external</strong>:
+                          tank area + accessory area<template v-if="paintAreaCharged(activeItem.frm).allowance">,
+                          plus the {{ paintAreaCharged(activeItem.frm).allowance }}% paint area allowance</template>.
+                        </p>
+                        <p
+                          v-if="step.key === 'volumes' && accessoryCostShare(activeItem.frm)"
+                          class="qw-margin-hint"
+                        >
+                          Accessories: {{ accessoryCostShare(activeItem.frm).kg.toLocaleString('en-IN') }} kg
+                          ({{ accessoryCostShare(activeItem.frm).percent.toFixed(1) }}% of the finished weight), costed
+                          inside the totals at the same per-kg rates — about
+                          <strong>₹{{ Math.round(accessoryCostShare(activeItem.frm).material).toLocaleString('en-IN') }}</strong>
+                          of the material cost<template v-if="accessoryCostShare(activeItem.frm).fgCost"> and
+                          <strong>₹{{ Math.round(accessoryCostShare(activeItem.frm).fgCost).toLocaleString('en-IN') }}</strong>
+                          of the Total FG Cost</template>.
                         </p>
                         <p
                           v-if="step.key === 'commercials' && minDealPriceForMargin(activeItem.frm)"

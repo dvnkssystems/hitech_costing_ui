@@ -66,7 +66,11 @@ export const ITEM_STEPS = [
       'ext_width_mm',
       'ext_height_mm',
       'internal_surface_area_sqm',
-      'external_surface_area_sqm'
+      'external_surface_area_sqm',
+      // Moved here from Paint System: testers looked for them beside the
+      // tank's own areas and filed them as missing (3 Dec 2026).
+      'accessory_surface_internal_sqm',
+      'accessory_surface_external_sqm'
       // Mode of Transport / Container Type and the container-load-fit
       // numbers (`units_per_container`, `containers_required`,
       // `container_utilization_percent`) used to live here too, but moved to
@@ -118,8 +122,6 @@ export const ITEM_STEPS = [
       // entered. CRG fins make the box 6-12x too small (Simran, 30 Nov 2026).
       'internal_surface_area_actual_sqm',
       'external_surface_area_actual_sqm',
-      'accessory_surface_internal_sqm',
-      'accessory_surface_external_sqm',
       'internal_paint_price_sqm',
       'external_paint_price_sqm',
       // Read-only, from the Tank Type: 30% Flat Wall / Pad, 0% CRG (client,
@@ -697,6 +699,38 @@ export function minDealPriceForMargin(frm, floorPercent = MIN_PURE_MARGIN_PERCEN
   const cost = (Number(frm?.doc?.total_fg_cost_inr_kg) || 0) + (Number(frm?.doc?.yield_cost_inr_kg) || 0)
   if (!(cost > 0)) return null
   return Math.ceil((cost / (1 - floorPercent / 100)) * 100) / 100
+}
+
+/** The area each side's paint is actually charged on, mirroring the backend's
+ *  `_calculate_paint_cost`: (tank area + accessory area) x (1 + allowance).
+ *  The tank area fields show the area before the allowance, which read as a
+ *  mismatch with the paint cost (Aniruddha's query tracker, 3 Dec 2026).
+ *  Null until there is an area. */
+export function paintAreaCharged(frm) {
+  const doc = frm?.doc ?? {}
+  const n = (v) => Number(v) || 0
+  const allowance = n(doc.paint_area_allowance_percent)
+  const internal = (n(doc.internal_surface_area_sqm) + n(doc.accessory_surface_internal_sqm)) * (1 + allowance / 100)
+  const external = (n(doc.external_surface_area_sqm) + n(doc.accessory_surface_external_sqm)) * (1 + allowance / 100)
+  if (!(internal > 0 || external > 0)) return null
+  return { allowance, internal, external }
+}
+
+/** What the accessories carry of the cost. They are Volumes rows like the
+ *  tank's own, so their cost is already inside the totals at the same per-kg
+ *  rates; this only splits it out by weight so it can be seen. Null without
+ *  an accessory weight. */
+export function accessoryCostShare(frm) {
+  const doc = frm?.doc ?? {}
+  const kg = Number(doc.accessory_weight_kg) || 0
+  const total = Number(doc.total_weight_kg) || 0
+  if (!(kg > 0 && total > 0)) return null
+  return {
+    kg,
+    percent: (kg / total) * 100,
+    material: kg * (Number(doc.material_cost_inr_kg) || 0),
+    fgCost: kg * (Number(doc.total_fg_cost_inr_kg) || 0)
+  }
 }
 
 export function pureMarginError(frm) {
