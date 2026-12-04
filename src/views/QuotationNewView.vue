@@ -204,8 +204,27 @@ function startWizard(tankTypeName) {
   router.push('/wizard/costing-worksheet')
 }
 
+/** The local copy outlives its quotation: once that draft is submitted or
+ *  deleted, "Resume" would reopen nothing (Simran, 4 Dec 2026 -- the banner
+ *  still offered SAL-QTN-2026-00019 after it was deleted). Drop the copy when
+ *  the server says the quote is gone or no longer a draft; on a failed
+ *  request keep it, rather than throw away someone's work. */
+async function dropStaleDraft() {
+  const name = draftQuotationName.value
+  if (!name || !hasBackend) return
+  let row
+  try {
+    row = await db.get_value('Quotation', { name }, 'docstatus')
+  } catch {
+    return
+  }
+  if (row?.docstatus != null && Number(row.docstatus) === 0) return
+  if (draftQuotationName.value === name) discardDraft()
+}
+
 onMounted(() => {
   if (type.value) loadTankTypes()
+  dropStaleDraft()
 })
 </script>
 
