@@ -4296,7 +4296,8 @@ watch(() => props.quotation, load)
                           Paint is charged on
                           <strong>{{ paintAreaCharged(activeItem.frm).internal.toFixed(2) }} sqm internal</strong> and
                           <strong>{{ paintAreaCharged(activeItem.frm).external.toFixed(2) }} sqm external</strong>:
-                          tank area + accessory area<template v-if="paintAreaCharged(activeItem.frm).allowance">,
+                          tank area<template v-if="Number(activeItem.frm.doc.cabinet_surface_area_sqm)"> + cabinet (external)</template>
+                          + accessory area<template v-if="paintAreaCharged(activeItem.frm).allowance">,
                           plus the {{ paintAreaCharged(activeItem.frm).allowance }}% paint area allowance</template>.
                         </p>
                         <p
@@ -4310,6 +4311,19 @@ watch(() => props.quotation, load)
                           of the material cost<template v-if="accessoryCostShare(activeItem.frm).fgCost"> and
                           <strong>₹{{ Math.round(accessoryCostShare(activeItem.frm).fgCost).toLocaleString('en-IN') }}</strong>
                           of the Total FG Cost</template>.
+                        </p>
+                        <!-- SS stays out of the per-kg cost (client, 8 Dec 2026). -->
+                        <p
+                          v-if="(step.key === 'volumes' || step.key === 'commercials') && Number(activeItem.frm.doc.separate_material_weight_kg)"
+                          class="qw-margin-hint"
+                        >
+                          Every ₹/kg figure<template v-if="step.key === 'commercials'">, the Deal Price included,</template>
+                          is per kg of MS
+                          (<strong>{{ Number(activeItem.frm.doc.ms_weight_kg).toLocaleString('en-IN') }} kg</strong>).
+                          SS ({{ Number(activeItem.frm.doc.separate_material_weight_kg).toLocaleString('en-IN') }} kg) is
+                          priced separately at weight × rate,
+                          <strong>₹{{ Math.round(Number(activeItem.frm.doc.separate_material_cost)).toLocaleString('en-IN') }}</strong>,
+                          and added to the Total Deal Value at the end.
                         </p>
                         <p
                           v-if="step.key === 'commercials' && minDealPriceForMargin(activeItem.frm)"

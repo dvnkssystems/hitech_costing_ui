@@ -70,7 +70,13 @@ export const ITEM_STEPS = [
       // Moved here from Paint System: testers looked for them beside the
       // tank's own areas and filed them as missing (3 Dec 2026).
       'accessory_surface_internal_sqm',
-      'accessory_surface_external_sqm'
+      'accessory_surface_external_sqm',
+      // Pad tanks: the cabinet's outside size. Its area is painted outside
+      // only and adds to the external paint area (client, 8 Dec 2026).
+      'cabinet_length_mm',
+      'cabinet_width_mm',
+      'cabinet_height_mm',
+      'cabinet_surface_area_sqm'
       // Mode of Transport / Container Type and the container-load-fit
       // numbers (`units_per_container`, `containers_required`,
       // `container_utilization_percent`) used to live here too, but moved to
@@ -97,6 +103,14 @@ export const ITEM_STEPS = [
       // margin only -- client fix 12 Oct 2026, see costing_worksheet.py.
       'rm_price_inr_kg',
       'yield_cost_inr_kg',
+      // SS is priced separately, outside the per-kg cost; every INR/kg figure
+      // is per kg of MS (client, 8 Dec 2026).
+      'ms_weight_kg',
+      'separate_material_weight_kg',
+      'separate_material_cost',
+      // Bought-in accessories, a flat INR per tank.
+      'accessories_cost_per_tank',
+      'accessories_cost_inr_kg',
       'accessory_content_percent',
       'fabrication_class',
       // The accessory-content classification and its multiplier belong with
@@ -160,7 +174,6 @@ export const ITEM_STEPS = [
       // Product Line step. The worksheet fieldnames below are unchanged.
       'packaging_consumable_inr_kg',
       'processing_consumable_inr_kg',
-      'repair_maintenance_inr_kg',
       'energy_utilities_inr_kg',
       'total_processing_cost_inr_kg',
       'labour_cost_inr_kg',
@@ -702,7 +715,8 @@ export function minDealPriceForMargin(frm, floorPercent = MIN_PURE_MARGIN_PERCEN
 }
 
 /** The area each side's paint is actually charged on, mirroring the backend's
- *  `_calculate_paint_cost`: (tank area + accessory area) x (1 + allowance).
+ *  `_calculate_paint_cost`: (tank area + accessory area) x (1 + allowance),
+ *  with a Pad tank's cabinet on the external side.
  *  The tank area fields show the area before the allowance, which read as a
  *  mismatch with the paint cost (Aniruddha's query tracker, 3 Dec 2026).
  *  Null until there is an area. */
@@ -711,7 +725,9 @@ export function paintAreaCharged(frm) {
   const n = (v) => Number(v) || 0
   const allowance = n(doc.paint_area_allowance_percent)
   const internal = (n(doc.internal_surface_area_sqm) + n(doc.accessory_surface_internal_sqm)) * (1 + allowance / 100)
-  const external = (n(doc.external_surface_area_sqm) + n(doc.accessory_surface_external_sqm)) * (1 + allowance / 100)
+  const external =
+    (n(doc.external_surface_area_sqm) + n(doc.cabinet_surface_area_sqm) + n(doc.accessory_surface_external_sqm)) *
+    (1 + allowance / 100)
   if (!(internal > 0 || external > 0)) return null
   return { allowance, internal, external }
 }
