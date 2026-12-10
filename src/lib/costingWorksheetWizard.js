@@ -103,6 +103,8 @@ export const ITEM_STEPS = [
       // margin only -- client fix 12 Oct 2026, see costing_worksheet.py.
       'rm_price_inr_kg',
       'yield_cost_inr_kg',
+      // What the scrap would sell for: shown, never deducted (10 Dec 2026).
+      'scrap_credit',
       // SS is priced separately, outside the per-kg cost; every INR/kg figure
       // is per kg of MS (client, 8 Dec 2026).
       'ms_weight_kg',
@@ -734,16 +736,20 @@ export function paintAreaCharged(frm) {
 
 /** What the accessories carry of the cost. They are Volumes rows like the
  *  tank's own, so their cost is already inside the totals at the same per-kg
- *  rates; this only splits it out by weight so it can be seen. Null without
- *  an accessory weight. */
+ *  rates; this only splits it out by weight so it can be seen. The per-kg
+ *  rates are per kg of MS, so the share is of the MS weight when SS is priced
+ *  separately (`basis`: 'MS' then). Null without an accessory weight. */
 export function accessoryCostShare(frm) {
   const doc = frm?.doc ?? {}
   const kg = Number(doc.accessory_weight_kg) || 0
-  const total = Number(doc.total_weight_kg) || 0
+  const ms = Number(doc.ms_weight_kg) || 0
+  const separate = Number(doc.separate_material_weight_kg) || 0
+  const total = separate > 0 && ms > 0 ? ms : Number(doc.total_weight_kg) || 0
   if (!(kg > 0 && total > 0)) return null
   return {
     kg,
-    percent: (kg / total) * 100,
+    percent: Math.min((kg / total) * 100, 100),
+    basis: separate > 0 && ms > 0 ? 'MS' : 'finished',
     material: kg * (Number(doc.material_cost_inr_kg) || 0),
     fgCost: kg * (Number(doc.total_fg_cost_inr_kg) || 0)
   }

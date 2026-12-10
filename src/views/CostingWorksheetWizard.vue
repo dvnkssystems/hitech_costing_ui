@@ -4305,7 +4305,7 @@ watch(() => props.quotation, load)
                           class="qw-margin-hint"
                         >
                           Accessories: {{ accessoryCostShare(activeItem.frm).kg.toLocaleString('en-IN') }} kg
-                          ({{ accessoryCostShare(activeItem.frm).percent.toFixed(1) }}% of the finished weight), costed
+                          ({{ accessoryCostShare(activeItem.frm).percent.toFixed(1) }}% of the {{ accessoryCostShare(activeItem.frm).basis }} weight), costed
                           inside the totals at the same per-kg rates — about
                           <strong>₹{{ Math.round(accessoryCostShare(activeItem.frm).material).toLocaleString('en-IN') }}</strong>
                           of the material cost<template v-if="accessoryCostShare(activeItem.frm).fgCost"> and
