@@ -67,6 +67,9 @@ export const ITEM_STEPS = [
       'ext_height_mm',
       'internal_surface_area_sqm',
       'external_surface_area_sqm',
+      // Box, From Weight (CRG, 14 Dec 2026) or Actual: how the areas above
+      // were worked out.
+      'surface_area_basis',
       // Moved here from Paint System: testers looked for them beside the
       // tank's own areas and filed them as missing (3 Dec 2026).
       'accessory_surface_internal_sqm',
