@@ -70,6 +70,7 @@ EXIM_DATE_FIELDS,
   plainError,
   minDealPriceForMargin,
   paintAreaCharged,
+  flatWallAddOnArea,
   accessoryCostShare,
   pureMarginError,
   MIN_PURE_MARGIN_PERCENT
@@ -4297,6 +4298,7 @@ watch(() => props.quotation, load)
                           <strong>{{ paintAreaCharged(activeItem.frm).internal.toFixed(2) }} sqm internal</strong> and
                           <strong>{{ paintAreaCharged(activeItem.frm).external.toFixed(2) }} sqm external</strong>:
                           tank area<template v-if="Number(activeItem.frm.doc.cabinet_surface_area_sqm)"> + cabinet (external)</template>
+                          <template v-if="flatWallAddOnArea(activeItem.frm.doc)"> + cable boxes &amp; conservator (external)</template>
                           + accessory area<template v-if="paintAreaCharged(activeItem.frm).allowance">,
                           plus the {{ paintAreaCharged(activeItem.frm).allowance }}% paint area allowance</template>.
                         </p>

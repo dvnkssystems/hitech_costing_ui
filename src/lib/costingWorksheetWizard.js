@@ -76,7 +76,21 @@ export const ITEM_STEPS = [
       'cabinet_length_mm',
       'cabinet_width_mm',
       'cabinet_height_mm',
-      'cabinet_surface_area_sqm'
+      'cabinet_surface_area_sqm',
+      // Flat Wall: two cable boxes and a conservator, painted outside only
+      // and added to the external area (client, 12 Dec 2026). Shown only on a
+      // Tank Type with "Cable Boxes & Conservator" ticked (`depends_on`).
+      'cable_box_1_length_mm',
+      'cable_box_1_width_mm',
+      'cable_box_1_height_mm',
+      'cable_box_1_surface_area_sqm',
+      'cable_box_2_length_mm',
+      'cable_box_2_width_mm',
+      'cable_box_2_height_mm',
+      'cable_box_2_surface_area_sqm',
+      'conservator_length_mm',
+      'conservator_diameter_mm',
+      'conservator_surface_area_sqm'
       // Mode of Transport / Container Type and the container-load-fit
       // numbers (`units_per_container`, `containers_required`,
       // `container_utilization_percent`) used to live here too, but moved to
@@ -113,6 +127,9 @@ export const ITEM_STEPS = [
       // Bought-in accessories, a flat INR per tank.
       'accessories_cost_per_tank',
       'accessories_cost_inr_kg',
+      // Touch-up paint, a flat INR per tank from Costing Settings (12 Dec 2026).
+      'extra_paint_per_tank',
+      'extra_paint_cost_inr_kg',
       'accessory_content_percent',
       'fabrication_class',
       // The accessory-content classification and its multiplier belong with
@@ -718,17 +735,27 @@ export function minDealPriceForMargin(frm, floorPercent = MIN_PURE_MARGIN_PERCEN
 
 /** The area each side's paint is actually charged on, mirroring the backend's
  *  `_calculate_paint_cost`: (tank area + accessory area) x (1 + allowance),
- *  with a Pad tank's cabinet on the external side.
+ *  with a Pad tank's cabinet and a Flat Wall tank's cable boxes and
+ *  conservator on the external side.
  *  The tank area fields show the area before the allowance, which read as a
  *  mismatch with the paint cost (Aniruddha's query tracker, 3 Dec 2026).
  *  Null until there is an area. */
+/** Cable boxes + conservator area (sqm), 0 on a Tank Type without them. */
+export function flatWallAddOnArea(doc) {
+  const n = (v) => Number(v) || 0
+  return n(doc?.cable_box_1_surface_area_sqm) + n(doc?.cable_box_2_surface_area_sqm) + n(doc?.conservator_surface_area_sqm)
+}
+
 export function paintAreaCharged(frm) {
   const doc = frm?.doc ?? {}
   const n = (v) => Number(v) || 0
   const allowance = n(doc.paint_area_allowance_percent)
   const internal = (n(doc.internal_surface_area_sqm) + n(doc.accessory_surface_internal_sqm)) * (1 + allowance / 100)
   const external =
-    (n(doc.external_surface_area_sqm) + n(doc.cabinet_surface_area_sqm) + n(doc.accessory_surface_external_sqm)) *
+    (n(doc.external_surface_area_sqm) +
+      n(doc.cabinet_surface_area_sqm) +
+      flatWallAddOnArea(doc) +
+      n(doc.accessory_surface_external_sqm)) *
     (1 + allowance / 100)
   if (!(internal > 0 || external > 0)) return null
   return { allowance, internal, external }
