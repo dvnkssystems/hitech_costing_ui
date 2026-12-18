@@ -115,13 +115,9 @@ export const ITEM_STEPS = [
       'accessory_weight_kg',
       'total_weight_kg',
       'total_material_cost',
+      // (weight + scrap) x rate, scrap included and no resale credit -- the
+      // client's working sheets (18 Dec 2026). CRCA and HR are separate rows.
       'material_cost_inr_kg',
-      // RM Price feeds Total FG Cost; Yield Cost (the scrap part) comes off the
-      // margin only -- client fix 12 Oct 2026, see costing_worksheet.py.
-      'rm_price_inr_kg',
-      'yield_cost_inr_kg',
-      // What the scrap would sell for: shown, never deducted (10 Dec 2026).
-      'scrap_credit',
       // SS is priced separately, outside the per-kg cost; every INR/kg figure
       // is per kg of MS (client, 8 Dec 2026).
       'ms_weight_kg',
@@ -130,20 +126,10 @@ export const ITEM_STEPS = [
       // Bought-in accessories, a flat INR per tank.
       'accessories_cost_per_tank',
       'accessories_cost_inr_kg',
-      // Touch-up paint, a flat INR per tank from Costing Settings (12 Dec 2026).
+      // Touch-up paint, a flat INR per tank from the Tank Type: Pad 1,300,
+      // Flat Wall 1,500, CRG 0 (client working sheets, 18 Dec 2026).
       'extra_paint_per_tank',
-      'extra_paint_cost_inr_kg',
-      'accessory_content_percent',
-      'fabrication_class',
-      // The accessory-content classification and its multiplier belong with
-      // the weights they're derived from, which is why they sit here next to
-      // Labour Cost — but they do NOT scale it. Labour Cost (INR/kg) is now
-      // the bare `labour_rate_inr_per_kg` from the Product Line step;
-      // `fabrication_multiplier` is instead folded (together with
-      // `order_complexity_multiplier`) into `complexity_uplift_percent`,
-      // which the backend applies once to the grand total on the Commercials
-      // step. Nothing on this step is multiplied by it.
-      'fabrication_multiplier'
+      'extra_paint_cost_inr_kg'
     ]
   },
   {
@@ -172,20 +158,15 @@ export const ITEM_STEPS = [
     ]
   },
   {
+    // The key stays 'complexity' so the wizard layout's `item_complexity`
+    // section and any saved step position still match. The complexity
+    // questionnaire that lived here was retired on 18 Dec 2026: the client's
+    // working sheets apply one flat overhead (Commercials step) instead.
     key: 'complexity',
-    title: 'Complexity',
+    title: 'Production Cost',
     fields: [
-      'complexity_ratings',
-      'order_complexity_score',
-      'order_complexity_class',
-      // Still a real, computed classification output — but it no longer
-      // scales processing. It's summed with `fabrication_multiplier` into
-      // `complexity_uplift_percent` and applied once to the grand total (see
-      // the Commercials step).
-      'order_complexity_multiplier',
-      // "Processing and Labour" on the real DocType: its own Section Break,
-      // but every field in it is read_only — no input of its own to warrant
-      // a step, so it rides along here as more calculated values.
+      // "Processing and Labour" on the real DocType: every field is
+      // read_only, so this step is calculated values only.
       //
       // Nothing here is multiplied by anything any more: the four
       // consumable/utility rates are copied straight off the item's Tank
@@ -219,20 +200,15 @@ export const ITEM_STEPS = [
       // sub-section (see CostingWorksheetWizard.vue) — that's where
       // Container Type itself is now picked.
       'financial_cost_inr_kg',
-      // The item's final built-up cost and margin — this is the last per-item
-      // step, so its calculated-values rail is where "what does this item's
-      // costing actually come out to" belongs, same numbers the old
-      // (now page-level) Review & Submit step used to show.
-      //
-      // `complexity_uplift_percent` is read_only and backend-computed
-      // (`(order_complexity_multiplier - 1) + (fabrication_multiplier - 1)`,
-      // as a percent); it's listed immediately before Total FG Cost, the
-      // same order the DocType declares, because it is the one thing that
-      // multiplies it — every cost line above is summed, then this uplift is
-      // applied once. Without it on screen the rail shows a Total FG Cost
-      // that doesn't add up from the lines the estimator just filled in.
+      // Per worksheet, on the whole unit price (SS included).
+      'commission_percent',
+      // The item's final built-up cost and margin, in the working sheets'
+      // order: Total Cost of Tank, the flat overhead (Costing Settings, 20%),
+      // MS Ex-Works, then Total FG Cost with freight, finance and commission.
       // Displayed only — never recomputed here.
-      'complexity_uplift_percent',
+      'total_cost_of_tank_inr_kg',
+      'overhead_percent',
+      'ex_works_cost_inr_kg',
       'total_fg_cost_inr_kg',
       'pure_margin_inr_kg',
       'pure_margin_percent',
@@ -726,12 +702,12 @@ export const MIN_PURE_MARGIN_PERCENT = 20
 
 /** The lowest Deal Price - FG (INR/kg) that reaches the margin floor, from the
  *  backend's own formula (`costing_worksheet.py`): pure margin = deal price -
- *  Total FG Cost - Yield Cost, margin % = pure margin / deal price. So the
- *  price is (FG cost + yield cost) / (1 - floor), rounded UP to the paisa so
+ *  Total FG Cost, margin % = pure margin / deal price. So the
+ *  price is FG cost / (1 - floor), rounded UP to the paisa so
  *  typing it in really does clear the floor. Null until there is a cost.
  *  Saves the estimator guessing (₹190 gave 19.49% in testing). */
 export function minDealPriceForMargin(frm, floorPercent = MIN_PURE_MARGIN_PERCENT) {
-  const cost = (Number(frm?.doc?.total_fg_cost_inr_kg) || 0) + (Number(frm?.doc?.yield_cost_inr_kg) || 0)
+  const cost = Number(frm?.doc?.total_fg_cost_inr_kg) || 0
   if (!(cost > 0)) return null
   return Math.ceil((cost / (1 - floorPercent / 100)) * 100) / 100
 }

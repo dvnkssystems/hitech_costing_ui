@@ -3447,42 +3447,6 @@ function markSaved(frm) {
   frm.doc.__unsaved = 0
 }
 
-/** Index of the Complexity step — the one place a "Load default questions"
- *  auto-trigger below cares which step it just landed on. */
-const COMPLEXITY_STEP_INDEX = ITEM_STEPS.findIndex((s) => s.key === 'complexity')
-
-/** Complexity Ratings starts empty for every new item, and every item uses
- *  the same default question set — so load it automatically the first time
- *  an item reaches this step, rather than making the estimator find and
- *  click a button for what's never actually a choice. Skipped once rows
- *  already exist (a resumed, already-scored item) so this never clobbers
- *  real answers. */
-function autoLoadComplexityQuestions(item) {
-  if (!item || item.activeStepIndex !== COMPLEXITY_STEP_INDEX || item.loadingQuestions) return
-  const doc = item.frm.doc
-  if (!doc) return
-  // A row with no question (an "Add Row" left blank) isn't a real answer —
-  // it only breaks the live calculation ("Order Complexity Question None not
-  // found") — so it doesn't count as the questions having been loaded.
-  const rows = doc.complexity_ratings || []
-  if (rows.some((row) => row.question)) return
-  if (rows.length) doc.complexity_ratings = []
-  item.loadingQuestions = true
-  item.frm
-    .call('load_complexity_questions')
-    .then(() => item.frm.refresh_field('complexity_ratings'))
-    .finally(() => {
-      item.loadingQuestions = false
-    })
-}
-// Also runs when an item *lands* on Complexity without stepping onto it — a
-// resumed draft restores `activeStepIndex` directly, and drafts don't carry
-// the ratings table, so the grid used to come back empty with no load.
-watch(
-  () => [activeItem.value, activeItem.value?.activeStepIndex],
-  ([item]) => autoLoadComplexityQuestions(item)
-)
-
 /** Deal Price - FG starts at 0 for every new item; default it to the item's
  *  own built-up cost (Total FG Cost (INR/kg)) the first time Commercials is
  *  reached, so margin starts at 0% and the estimator adjusts the price up
@@ -3513,7 +3477,6 @@ function goToItemStep(i) {
   if (i > item.activeStepIndex && !item.unlockedSteps.has(i)) return
   item.stepError = ''
   item.activeStepIndex = i
-  autoLoadComplexityQuestions(item)
   autoPrefillDealPrice(item)
 }
 function itemBack() {
@@ -3620,15 +3583,10 @@ async function itemNext() {
   const nextIndex = item.activeStepIndex + 1
   item.unlockedSteps = new Set(item.unlockedSteps).add(nextIndex)
   item.activeStepIndex = nextIndex
-  autoLoadComplexityQuestions(item)
   autoPrefillDealPrice(item)
 }
 
 /** The native client script's own buttons — reused rather than reimplemented. */
-function loadComplexityQuestions() {
-  const btn = activeItem.value?.frm?.custom_buttons?.find((b) => b.label === 'Load Complexity Questions')
-  if (btn) btn.action()
-}
 function recalculate() {
   const btn = activeItem.value?.frm?.custom_buttons?.find((b) => b.label === 'Recalculate')
   if (btn) btn.action()
