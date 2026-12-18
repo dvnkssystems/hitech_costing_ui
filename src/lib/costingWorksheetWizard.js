@@ -93,7 +93,13 @@ export const ITEM_STEPS = [
       'cable_box_2_surface_area_sqm',
       'conservator_length_mm',
       'conservator_diameter_mm',
-      'conservator_surface_area_sqm'
+      'conservator_surface_area_sqm',
+      // The HV trunking's cylindrical parts, 4 to a tank on the Flat Wall
+      // sheet (J15:J17; Simran, 18 Dec 2026).
+      'hv_trunking_cylinder_length_mm',
+      'hv_trunking_cylinder_diameter_mm',
+      'hv_trunking_cylinder_qty',
+      'hv_trunking_cylinder_surface_area_sqm'
       // Mode of Transport / Container Type and the container-load-fit
       // numbers (`units_per_container`, `containers_required`,
       // `container_utilization_percent`) used to live here too, but moved to
@@ -719,10 +725,11 @@ export function minDealPriceForMargin(frm, floorPercent = MIN_PURE_MARGIN_PERCEN
  *  The tank area fields show the area before the allowance, which read as a
  *  mismatch with the paint cost (Aniruddha's query tracker, 3 Dec 2026).
  *  Null until there is an area. */
-/** Cable boxes + conservator area (sqm), 0 on a Tank Type without them. */
+/** Cable boxes + conservator + HV trunking cylinders area (sqm), 0 on a Tank
+ *  Type without them. */
 export function flatWallAddOnArea(doc) {
   const n = (v) => Number(v) || 0
-  return n(doc?.cable_box_1_surface_area_sqm) + n(doc?.cable_box_2_surface_area_sqm) + n(doc?.conservator_surface_area_sqm)
+  return n(doc?.cable_box_1_surface_area_sqm) + n(doc?.cable_box_2_surface_area_sqm) + n(doc?.conservator_surface_area_sqm) + n(doc?.hv_trunking_cylinder_surface_area_sqm)
 }
 
 export function paintAreaCharged(frm) {
