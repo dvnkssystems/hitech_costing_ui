@@ -1020,6 +1020,24 @@ async function syncDraftQuotationItems() {
   })
 }
 
+/** A saved, unmapped worksheet whose rates were read for a date other than
+ *  the Quotation Date. The backend reads rates for the draft Quotation's
+ *  date (`_rate_date`), but only when the worksheet is saved -- so after the
+ *  date changes, Save has to save these again, or they keep the old date's
+ *  rates with no warning (Simran, 21 Dec 2026). */
+function ratesStale(item) {
+  const doc = item.frm?.doc
+  return (
+    Boolean(quotationName.value) &&
+    Boolean(doc) &&
+    !item.frm.is_new?.() &&
+    item.frm.docstatus !== 1 &&
+    !doc.quotation &&
+    doc.draft_quotation === quotationName.value &&
+    doc.rates_as_of !== headerTransactionDate()
+  )
+}
+
 const stepSaving = ref(false)
 const stepSaveError = ref('')
 // The inline error sits at the foot of the step -- on the long Review page,
@@ -1053,6 +1071,12 @@ async function saveProgress() {
     const firstSave = headerIsLocal && !quotationName.value && !singleItemMode.value
     if ((firstSave && orderFrm.value?.doc?.customer) || draftQuotationPending()) await saveDraftQuotation()
     const linkItems = draftQuotationPending()
+    // A changed Quotation Date has to reach the draft before the worksheets
+    // are costed against it; the header save after the loop still runs, so
+    // the lines are re-priced from what the worksheets end up at.
+    if (quotationName.value && !headerIsLocal && !linkItems && items.value.some(ratesStale)) {
+      await quotationHeaderFrm.value.save()
+    }
     for (const item of items.value) {
       if (item.frm.docstatus === 1) continue
       // Tie each not-yet-mapped worksheet to that draft, so reopening the
@@ -1061,7 +1085,8 @@ async function saveProgress() {
       // `locals` (see `debounceLiveCalculate`).
       const relink = linkItems && !item.frm.doc.quotation && item.frm.doc.draft_quotation !== quotationName.value
       if (relink) item.frm.doc.draft_quotation = quotationName.value
-      if (!relink && !item.frm.is_new() && !item.frm.is_dirty?.()) continue
+      const staleRates = ratesStale(item)
+      if (!relink && !staleRates && !item.frm.is_new() && !item.frm.is_dirty?.()) continue
       await item.frm.save()
       try {
         markSaved(item.frm)
