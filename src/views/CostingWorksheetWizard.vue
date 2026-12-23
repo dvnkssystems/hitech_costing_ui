@@ -2010,6 +2010,8 @@ const commercialsCards = computed(() => {
     selling: money(doc.deal_price_fg_inr_per_kg),
     marginPercent: marginPercentText(marginPercent),
     marginLow: marginPercent < MIN_PURE_MARGIN_PERCENT,
+    // Selling below cost: a soft warning only; the 20% floor still gates submitting.
+    marginNegative: flt(doc.pure_margin_inr_kg, 2) < 0,
     commission: percent(Number(doc.commission_percent) || 0, 2),
     totalDealValue: moneyTotal(doc.total_deal_value),
     totalMargin: moneyTotal(doc.total_margin),
@@ -4370,7 +4372,10 @@ watch(() => props.quotation, load)
                               @change="setPureMargin"
                             />
                             <span class="qw-bento__note">
-                              <template v-if="commercialsCards.minMargin && commercialsCards.marginLow">
+                              <template v-if="commercialsCards.marginNegative">
+                                Negative margin — selling below cost.<template v-if="commercialsCards.minMargin"> Enter at least ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg for {{ MIN_PURE_MARGIN_PERCENT }}%.</template>
+                              </template>
+                              <template v-else-if="commercialsCards.minMargin && commercialsCards.marginLow">
                                 Below {{ MIN_PURE_MARGIN_PERCENT }}% — enter at least ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg.
                               </template>
                               <template v-else-if="commercialsCards.minMargin">
@@ -4395,7 +4400,7 @@ watch(() => props.quotation, load)
                             <div class="qw-bento__label">Margin %</div>
                             <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.marginPercent }}</div>
                             <div class="qw-bento__note">
-                              {{ commercialsCards.marginLow ? `Below the ${MIN_PURE_MARGIN_PERCENT}% minimum` : 'Of the Selling Rate, for reference' }}
+                              {{ commercialsCards.marginNegative ? 'Negative — below cost' : commercialsCards.marginLow ? `Below the ${MIN_PURE_MARGIN_PERCENT}% minimum` : 'Of the Selling Rate, for reference' }}
                             </div>
                           </div>
                           <div class="qw-bento__card qw-bento__card--small">
