@@ -68,13 +68,13 @@ EXIM_DATE_FIELDS,
   volumesSplitError,
   costingInputsError,
   plainError,
-  minPureMarginForFloor,
   marginPercentText,
+  pureMarginPaisa,
   paintAreaCharged,
   flatWallAddOnArea,
   accessoryCostShare,
   pureMarginError,
-  MIN_PURE_MARGIN_PERCENT
+  MIN_PURE_MARGIN_INR_KG
 } from '@/lib/costingWorksheetWizard'
 import { call, metaFetcher, hasBackend } from '@/lib/frappe'
 import { downloadRecordPdf } from '@/lib/rowActions'
@@ -583,8 +583,7 @@ function reviewDisplayValue(df, raw, fieldname) {
       return float(raw)
     case 'Percent':
       // 2 decimals reads as a percentage (36.857574% didn't). Pure Margin %
-      // keeps every digit: it is checked against the 20% floor, and
-      // 19.999951% must not display as "20.00%".
+      // keeps every digit, as it always has.
       return df.fieldname === 'pure_margin_percent' ? percent(raw) : percent(raw, 2)
     case 'Int':
       return integer(raw)
@@ -1935,9 +1934,9 @@ function derivedRows(frm, fieldnames) {
       }
       let low = false
       let warning = ''
-      if (fieldname === 'pure_margin_percent' && Number(frm.doc?.[fieldname] ?? 0) < MIN_PURE_MARGIN_PERCENT) {
+      if (fieldname === 'pure_margin_percent' && pureMarginPaisa(frm) < MIN_PURE_MARGIN_INR_KG) {
         low = true
-        warning = `Below the ${MIN_PURE_MARGIN_PERCENT}% minimum`
+        warning = 'Below cost'
       } else if (
         // A Container Type is picked but nothing fits (0 either way it's
         // oriented, see costing_worksheet.py's _calculate_container_fit) --
@@ -2009,16 +2008,20 @@ const commercialsCards = computed(() => {
     sellingLabel: label('deal_price_fg_inr_per_kg', 'Selling Rate (INR/kg)'),
     selling: money(doc.deal_price_fg_inr_per_kg),
     marginPercent: marginPercentText(marginPercent),
-    marginLow: marginPercent < MIN_PURE_MARGIN_PERCENT,
-    // Selling below cost: a soft warning only; the 20% floor still gates submitting.
-    marginNegative: flt(doc.pure_margin_inr_kg, 2) < 0,
+    // The only floor: the Selling Rate must cover Total FG Cost (23 Dec 2026).
+    marginNegative: pureMarginPaisa(frm) < MIN_PURE_MARGIN_INR_KG,
     commission: percent(Number(doc.commission_percent) || 0, 2),
     totalDealValue: moneyTotal(doc.total_deal_value),
     totalMargin: moneyTotal(doc.total_margin),
     // A worksheet priced before 23 Dec 2026 keeps its quoted rate until its
     // margin is edited (`_set_pricing_basis`).
     keepsQuotedRate: doc.pricing_basis === 'Deal Price',
-    minMargin: minPureMarginForFloor(frm)
+    // The quotation's Freight & Logistics line per kg, for reference only: it
+    // is not in Total FG Cost (client, 23 Dec 2026). Null until the Exim
+    // step has priced it.
+    quoteFreight: Number(quotationHeaderFrm.value?.doc?.hitech_freight_inr_per_kg) > 0
+      ? money(quotationHeaderFrm.value.doc.hitech_freight_inr_per_kg)
+      : null
   }
 })
 
@@ -2026,10 +2029,10 @@ const commercialsCards = computed(() => {
  *  once the margin (or the cost under it) has moved: show the current one, or
  *  clear it when the margin now clears the floor. */
 watch(
-  () => [activeItem.value?.frm?.doc?.pure_margin_percent, activeItem.value?.frm?.doc?.total_fg_cost_inr_kg],
+  () => [activeItem.value?.frm?.doc?.pure_margin_inr_kg, activeItem.value?.frm?.doc?.total_fg_cost_inr_kg],
   () => {
     const item = activeItem.value
-    if (!item?.frm || !String(item.stepError || '').startsWith('Pure Margin %')) return
+    if (!item?.frm || !String(item.stepError || '').startsWith('Pure Margin (')) return
     item.stepError = pureMarginError(item.frm)
   }
 )
@@ -4358,7 +4361,7 @@ watch(() => props.quotation, load)
                             class="qw-bento__card"
                             :class="{
                               'qw-bento__card--input': !activeItemLocked,
-                              'qw-bento__card--low': commercialsCards.marginLow
+                              'qw-bento__card--low': commercialsCards.marginNegative
                             }"
                           >
                             <span class="qw-bento__label">{{ commercialsCards.marginLabel }}</span>
@@ -4373,15 +4376,9 @@ watch(() => props.quotation, load)
                             />
                             <span class="qw-bento__note">
                               <template v-if="commercialsCards.marginNegative">
-                                Negative margin — selling below cost.<template v-if="commercialsCards.minMargin"> Enter at least ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg for {{ MIN_PURE_MARGIN_PERCENT }}%.</template>
+                                Negative margin — selling below cost. Must be ₹0 or more.
                               </template>
-                              <template v-else-if="commercialsCards.minMargin && commercialsCards.marginLow">
-                                Below {{ MIN_PURE_MARGIN_PERCENT }}% — enter at least ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg.
-                              </template>
-                              <template v-else-if="commercialsCards.minMargin">
-                                Minimum for {{ MIN_PURE_MARGIN_PERCENT }}%: ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg
-                              </template>
-                              <template v-else>Enter the margin you want per kg.</template>
+                              <template v-else>Must cover cost: ₹0/kg or more.</template>
                             </span>
                           </label>
                           <div class="qw-bento__card qw-bento__card--selling">
@@ -4396,11 +4393,11 @@ watch(() => props.quotation, load)
                             </div>
                             <div class="qw-bento__value qw-bento__value--selling">{{ commercialsCards.selling }}</div>
                           </div>
-                          <div class="qw-bento__card qw-bento__card--small" :class="{ 'qw-bento__card--low': commercialsCards.marginLow }">
+                          <div class="qw-bento__card qw-bento__card--small" :class="{ 'qw-bento__card--low': commercialsCards.marginNegative }">
                             <div class="qw-bento__label">Margin %</div>
                             <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.marginPercent }}</div>
                             <div class="qw-bento__note">
-                              {{ commercialsCards.marginNegative ? 'Negative — below cost' : commercialsCards.marginLow ? `Below the ${MIN_PURE_MARGIN_PERCENT}% minimum` : 'Of the Selling Rate, for reference' }}
+                              {{ commercialsCards.marginNegative ? 'Negative — below cost' : 'Of the Selling Rate, for reference' }}
                             </div>
                           </div>
                           <div class="qw-bento__card qw-bento__card--small">
@@ -4415,6 +4412,20 @@ watch(() => props.quotation, load)
                           <div class="qw-bento__card qw-bento__card--small">
                             <div class="qw-bento__label">Total Margin</div>
                             <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.totalMargin }}</div>
+                          </div>
+                          <!-- Reference only: freight is the quotation's own line,
+                               not in the cost above (client, 23 Dec 2026). -->
+                          <div class="qw-bento__card qw-bento__card--small qw-bento__card--wide">
+                            <div class="qw-bento__label">Quote Freight (INR/kg)</div>
+                            <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.quoteFreight ?? '—' }}</div>
+                            <div class="qw-bento__note">
+                              <template v-if="commercialsCards.quoteFreight">
+                                For reference: the quotation's Freight &amp; Logistics line, per kg of the whole quote. Not in the Selling Rate.
+                              </template>
+                              <template v-else>
+                                Priced on the Exim / Incoterms step from the International Freight Rate Master. Not in the Selling Rate.
+                              </template>
+                            </div>
                           </div>
                         </div>
                         <div v-if="step.key === 'complexity'" class="qw-step-actions">
@@ -6202,9 +6213,9 @@ watch(() => props.quotation, load)
   padding: 10px 11px;
 }
 
-/* Pure Margin % below the required minimum — mirrors the backend's own
-   submit-time floor (see MIN_PURE_MARGIN_PERCENT in costingWorksheetWizard.js
-   and costing_worksheet.py's _validate_before_submit). */
+/* Pure Margin below ₹0 — mirrors the backend's own submit-time floor (see
+   MIN_PURE_MARGIN_INR_KG in costingWorksheetWizard.js and costing_worksheet.py's
+   _validate_before_submit). */
 .qw-derived__row--low .qw-derived__v {
   background: rgba(230, 57, 70, .08);
   border-color: #E63946;
@@ -6281,6 +6292,9 @@ watch(() => props.quotation, load)
 }
 .qw-bento__card--input:focus-within {
   box-shadow: 0 0 0 3px rgba(11, 52, 101, 0.15);
+}
+.qw-bento__card--wide {
+  grid-column: 1 / -1;
 }
 .qw-bento__card--selling {
   grid-column: 1 / -1;

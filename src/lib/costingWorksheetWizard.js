@@ -198,11 +198,11 @@ export const ITEM_STEPS = [
       // and the margin are drawn on the step's own cards (COMMERCIALS_CARD_
       // FIELDS in CostingWorksheetWizard.vue), not in the field grid.
       'deal_price_fg_inr_per_kg',
-      // 'payment_terms_days' and 'transport_rate_inr_per_kg' hidden on
-      // request — not needed for this workflow. Left as real fields on the
-      // DocType (and still contribute to Total Freight if ever set via the
-      // desk form directly); just not shown in this step.
-      'sea_freight_rate_inr_per_kg',
+      // 'payment_terms_days' hidden on request — not needed for this
+      // workflow. Domestic transport (factory to port) is the only freight in
+      // the cost; the sea/international leg is the quotation's Freight &
+      // Logistics line, so Sea Freight Rate is retired (client, 23 Dec 2026).
+      'transport_rate_inr_per_kg',
       'total_freight_inr_kg',
       // Container-load-fit numbers moved off ITEM_STEPS entirely, onto the
       // page-level Items & Pricing step's "Container / Logistics"
@@ -702,53 +702,28 @@ export function costingInputsError(frm, stepKey = null) {
   return ''
 }
 
-/** Mirrors the backend's submit-time check (`costing_worksheet.py`,
- *  `_validate_before_submit`'s `MIN_PURE_MARGIN_PERCENT` guard) that Pure
- *  Margin % never goes to submission below the floor. Run here too, on the
- *  Commercials step itself, so a thin-or-negative margin is caught before
- *  "Save item" instead of only at Review & Submit. */
-export const MIN_PURE_MARGIN_PERCENT = 20
+/** Mirrors the backend's submit-time floor (`costing_worksheet.py`,
+ *  `MIN_PURE_MARGIN_INR_KG`): the Selling Rate must cover Total FG Cost, so
+ *  Pure Margin (INR/kg) may not go below ₹0. Total FG Cost already carries the
+ *  20% overhead; the old "Pure Margin % >= 20" check stacked a second 20% on
+ *  it (client, 23 Dec 2026). Run here too, on the Commercials step itself, so
+ *  a negative margin is caught before "Save item", not only at submit. */
+export const MIN_PURE_MARGIN_INR_KG = 0
 
-/** The Selling Rate's precision: quoted to the paisa (`SELLING_RATE_PRECISION`
- *  in costing_worksheet.py). */
-const SELLING_RATE_DECIMALS = 2
+/** To the paisa, as the Selling Rate is quoted (`SELLING_RATE_PRECISION` in
+ *  costing_worksheet.py). */
 const toPaisa = (n) => Math.round((n + Number.EPSILON) * 100) / 100
 
-/** A margin % to two decimals, cut rather than rounded, so a margin just under
- *  the floor never reads as the floor: 19.9975 is "19.99%", not "20%".
+/** Pure Margin (INR/kg) to the paisa, as the backend checks it. */
+export function pureMarginPaisa(frm) {
+  return toPaisa(Number(frm?.doc?.pure_margin_inr_kg) || 0)
+}
+
+/** A margin % to two decimals, cut rather than rounded (19.9975 is "19.99%").
  *  Mirrors `margin_percent_text` in costing_worksheet.py. */
 export function marginPercentText(value) {
   const cut = Math.floor((Number(value) || 0) * 100 + 1e-9) / 100
   return `${cut.toFixed(2)}%`
-}
-
-/** The lowest Pure Margin (INR/kg) that reaches the margin floor, from the
- *  backend's own formula (`costing_worksheet.py`, `_calculate_totals`):
- *  Selling Rate S = (A + margin) / (1 - k), rounded to the paisa, where A is
- *  Total FG Cost before the financial cost and k that cost's share of S
- *  (commission included); margin % = (S - Total FG Cost) / S. Starts from the
- *  exact answer and steps up a paisa at a time until the rounded rate really
- *  clears the floor. Null until there is a cost. */
-export function minPureMarginForFloor(frm, floorPercent = MIN_PURE_MARGIN_PERCENT) {
-  const doc = frm?.doc ?? {}
-  const cost = Number(doc.total_fg_cost_inr_kg) || 0
-  if (!(cost > 0)) return null
-  const commission = 1 + (Number(doc.commission_percent) || 0) / 100
-  const finance = (Number(doc.financial_cost_inr_kg) || 0) * commission
-  const rate = Number(doc.deal_price_fg_inr_per_kg) || 0
-  const share = rate > 0 ? finance / rate : 0
-  const floor = floorPercent / 100
-  if (!(1 - share - floor > 0)) return null
-  const before = cost - finance
-  const percentFor = (margin) => {
-    const selling = Number((before + margin) / (1 - share)).toFixed(SELLING_RATE_DECIMALS) * 1
-    return selling > 0 ? (selling - (before + selling * share)) / selling : 0
-  }
-  let margin = Math.ceil(((floor * before) / (1 - share - floor)) * 100 - 1e-6) / 100
-  for (let i = 0; i < 100 && percentFor(margin) < floor; i++) margin = toPaisa(margin + 0.01)
-  // Rounding the rate up can clear the floor a paisa sooner.
-  for (let i = 0; i < 100 && margin > 0 && percentFor(toPaisa(margin - 0.01)) >= floor; i++) margin = toPaisa(margin - 0.01)
-  return margin
 }
 
 /** The area each side's paint is actually charged on, mirroring the backend's
@@ -802,16 +777,11 @@ export function accessoryCostShare(frm) {
 }
 
 export function pureMarginError(frm) {
-  const margin = Number(frm.doc?.pure_margin_percent) || 0
-  if (margin >= MIN_PURE_MARGIN_PERCENT) return ''
-  const minMargin = minPureMarginForFloor(frm)
-  // Same reason as `volumesSplitError`: a margin of 19.999951% is below the
-  // floor and must not read as "20.00%".
+  const margin = pureMarginPaisa(frm)
+  if (margin >= MIN_PURE_MARGIN_INR_KG) return ''
   return (
-    `Pure Margin % (${marginPercentText(margin)}) is below the minimum required margin of ${MIN_PURE_MARGIN_PERCENT}%. ` +
-    (minMargin
-      ? `Set Pure Margin to at least ₹${minMargin.toFixed(2)}/kg, or reduce cost.`
-      : 'Increase the Pure Margin or reduce cost before continuing.')
+    `Pure Margin (${margin < 0 ? '−' : ''}₹${Math.abs(margin).toFixed(2)}/kg) is below zero: the Selling Rate does not cover Total FG Cost. ` +
+    'Increase the Pure Margin or reduce cost before continuing.'
   )
 }
 
