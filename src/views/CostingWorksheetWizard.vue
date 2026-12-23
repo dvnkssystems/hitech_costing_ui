@@ -4376,7 +4376,7 @@ watch(() => props.quotation, load)
                             />
                             <span class="qw-bento__note">
                               <template v-if="commercialsCards.marginNegative">
-                                Negative margin — selling below cost. Must be ₹0 or more.
+                                Negative margin — selling below cost. Set ₹0 or more to save.
                               </template>
                               <template v-else>Must cover cost: ₹0/kg or more.</template>
                             </span>
@@ -4475,7 +4475,8 @@ watch(() => props.quotation, load)
                 </button>
                 <button
                   type="button"
-                  :disabled="activeItem.saving || (activeItemLocked && activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX)"
+                  :disabled="activeItem.saving || (activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX && (activeItemLocked || commercialsCards?.marginNegative))"
+                  :title="activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX && commercialsCards?.marginNegative ? 'Pure Margin is below ₹0: the Selling Rate must cover Total FG Cost' : undefined"
                   @click="itemNext"
                   class="qw-next-btn"
                 >
