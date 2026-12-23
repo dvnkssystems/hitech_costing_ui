@@ -68,7 +68,8 @@ EXIM_DATE_FIELDS,
   volumesSplitError,
   costingInputsError,
   plainError,
-  minDealPriceForMargin,
+  minPureMarginForFloor,
+  marginPercentText,
   paintAreaCharged,
   flatWallAddOnArea,
   accessoryCostShare,
@@ -719,7 +720,7 @@ const itemsPricingRows = computed(() =>
       dealPrice: reviewDisplayValue(df(item, 'deal_price_fg_inr_per_kg'), doc.deal_price_fg_inr_per_kg),
       // A headline figure in a table, so 2 decimals (29.37048% read as noise);
       // the worksheet's own Commercials step shows it in full.
-      marginPercent: percent(doc.pure_margin_percent, 2),
+      marginPercent: marginPercentText(doc.pure_margin_percent),
       totalDealValue: reviewDisplayValue(df(item, 'total_deal_value'), doc.total_deal_value),
       quantity,
       finalAmountRaw: finalAmount,
@@ -1854,15 +1855,22 @@ watch([() => quotationHeaderFrm.value?.doc?.currency, () => quotationHeaderFrm.v
   if (quotationHeaderFrm.value) scheduleExchangeRateLookup()
 })
 
-/** Pure Margin (INR/kg) and Pure Margin % moved out of the Commercials step's
- *  Calculated rail and into its main card instead (on request) — they sit
- *  right next to Deal Price - FG now, since that's the one input that
- *  actually moves them, rather than one figure among several in a side
- *  panel. `derivedFieldnames` below excludes them from the rail so they
- *  don't also render there; `commercialsMarginRows` (near
- *  `activeItemDerivedRows`) renders them in the main card in the same
- *  formatted-row style the rail uses. */
-const COMMERCIALS_MAIN_CARD_FIELDS = new Set(['pure_margin_inr_kg', 'pure_margin_percent'])
+/** The Commercials step's price cards (Aniket sir via Simran, 23 Dec 2026):
+ *  Total FG Cost and the Pure Margin entered side by side, the Selling Rate
+ *  they make (Cost + Margin) across the full width, and Margin %, Commission,
+ *  Total Deal Value and Total Margin under it for reference. The margin is
+ *  the one input; the Selling Rate is calculated and is what the quote uses
+ *  (`_calculate_totals` in costing_worksheet.py). These fields are drawn only
+ *  on the cards: `derivedFieldnames` keeps them off the Calculated rail and
+ *  `commercialsGridFields` off the field grid. */
+const COMMERCIALS_CARD_FIELDS = new Set([
+  'total_fg_cost_inr_kg',
+  'pure_margin_inr_kg',
+  'deal_price_fg_inr_per_kg',
+  'pure_margin_percent',
+  'total_deal_value',
+  'total_margin'
+])
 
 /** Whether any field in `step` is read-only for `frm` — i.e. worth its own
  *  calculated-values rail. */
@@ -1871,7 +1879,7 @@ function derivedFieldnames(step, frm) {
   return step.fields.filter(
     (fieldname) =>
       frm.fields_dict?.[fieldname]?.df?.read_only &&
-      !(step.key === 'commercials' && COMMERCIALS_MAIN_CARD_FIELDS.has(fieldname))
+      !(step.key === 'commercials' && COMMERCIALS_CARD_FIELDS.has(fieldname))
   )
 }
 function hasDerivedFields(step, frm) {
@@ -1979,13 +1987,63 @@ const activeItemDerivedRows = computed(() =>
     : []
 )
 
-/** Pure Margin (INR/kg) / Pure Margin % rows for the Commercials main card —
- *  see `COMMERCIALS_MAIN_CARD_FIELDS`'s doc comment above. */
-const commercialsMarginRows = computed(() =>
-  activeItem.value && activeItemStep.value?.key === 'commercials'
-    ? derivedRows(activeItem.value.frm, [...COMMERCIALS_MAIN_CARD_FIELDS])
-    : []
+/** The field grid's fields for a step: the Commercials price fields are on
+ *  their own cards instead (`COMMERCIALS_CARD_FIELDS`). */
+function stepGridFields(step) {
+  const fields = layoutFields(`item_${step.key}`, step.fields)
+  return step.key === 'commercials' ? fields.filter((f) => !COMMERCIALS_CARD_FIELDS.has(f)) : fields
+}
+
+/** What the Commercials cards show, formatted. Null off that step. */
+const commercialsCards = computed(() => {
+  const frm = activeItem.value?.frm
+  if (!frm || activeItemStep.value?.key !== 'commercials') return null
+  const doc = frm.doc ?? {}
+  const label = (fieldname, fallback) => frm.fields_dict?.[fieldname]?.df?.label || fallback
+  const marginPercent = Number(doc.pure_margin_percent) || 0
+  return {
+    costLabel: label('total_fg_cost_inr_kg', 'Total FG Cost (INR/kg)'),
+    cost: money(doc.total_fg_cost_inr_kg),
+    marginLabel: label('pure_margin_inr_kg', 'Pure Margin (INR/kg)'),
+    margin: doc.pure_margin_inr_kg == null ? '' : flt(doc.pure_margin_inr_kg, 2),
+    sellingLabel: label('deal_price_fg_inr_per_kg', 'Selling Rate (INR/kg)'),
+    selling: money(doc.deal_price_fg_inr_per_kg),
+    marginPercent: marginPercentText(marginPercent),
+    marginLow: marginPercent < MIN_PURE_MARGIN_PERCENT,
+    commission: percent(Number(doc.commission_percent) || 0, 2),
+    totalDealValue: moneyTotal(doc.total_deal_value),
+    totalMargin: moneyTotal(doc.total_margin),
+    // A worksheet priced before 23 Dec 2026 keeps its quoted rate until its
+    // margin is edited (`_set_pricing_basis`).
+    keepsQuotedRate: doc.pricing_basis === 'Deal Price',
+    minMargin: minPureMarginForFloor(frm)
+  }
+})
+
+/** A below-floor margin message from an earlier "Save item" no longer holds
+ *  once the margin (or the cost under it) has moved: show the current one, or
+ *  clear it when the margin now clears the floor. */
+watch(
+  () => [activeItem.value?.frm?.doc?.pure_margin_percent, activeItem.value?.frm?.doc?.total_fg_cost_inr_kg],
+  () => {
+    const item = activeItem.value
+    if (!item?.frm || !String(item.stepError || '').startsWith('Pure Margin %')) return
+    item.stepError = pureMarginError(item.frm)
+  }
 )
+
+/** The margin card's input. `set_value` runs the DocType script's change
+ *  handler, which recalculates with `changed_field = pure_margin_inr_kg`, so
+ *  the server prices the Selling Rate from it. */
+function setPureMargin(event) {
+  const frm = activeItem.value?.frm
+  if (!frm || activeItemLocked.value) return
+  const raw = String(event?.target?.value ?? '').trim()
+  const value = raw === '' ? 0 : Number(raw)
+  if (!Number.isFinite(value)) return
+  if (flt(value, 2) === flt(frm.doc?.pure_margin_inr_kg, 2) && frm.doc?.pricing_basis === 'Pure Margin') return
+  frm.set_value('pure_margin_inr_kg', flt(value, 2))
+}
 
 /**
  * Mode of Transport / Container Type and their calculated container-load-fit
@@ -3472,37 +3530,12 @@ function markSaved(frm) {
   frm.doc.__unsaved = 0
 }
 
-/** Deal Price - FG starts at 0 for every new item; default it to the item's
- *  own built-up cost (Total FG Cost (INR/kg)) the first time Commercials is
- *  reached, so margin starts at 0% and the estimator adjusts the price up
- *  from cost instead of typing one in from scratch. Skipped once a price is
- *  already set, so revisiting this step never overwrites a real entry.
- *
- *  `total_fg_cost_inr_kg` is the end of a chain of client-side divisions
- *  (rate-per-kg math throughout the costing sheet), so it routinely carries
- *  IEEE-754 noise out past a dozen digits (`1208.68864223999999`) — invisible
- *  everywhere else because every other display goes through `money()`'s
- *  rounding, but this is a straight `set_value` into a *live, editable*
- *  Currency field, whose input shows the raw doc value verbatim.
- *  `flt(…, CURRENCY_PRECISION)` (Frappe's own float-round, at the site's
- *  `currency_precision`) is what the real desk form's Currency control applies
- *  before ever displaying a value — do the same here before it ever reaches
- *  the field. */
-function autoPrefillDealPrice(item) {
-  if (!item || item.activeStepIndex !== COMMERCIALS_STEP_INDEX) return
-  const doc = item.frm.doc
-  if (Number(doc.deal_price_fg_inr_per_kg) > 0) return
-  const cost = flt(doc.total_fg_cost_inr_kg, CURRENCY_PRECISION)
-  if (cost > 0) item.frm.set_value('deal_price_fg_inr_per_kg', cost)
-}
-
 function goToItemStep(i) {
   const item = activeItem.value
   if (!item || i === item.activeStepIndex) return
   if (i > item.activeStepIndex && !item.unlockedSteps.has(i)) return
   item.stepError = ''
   item.activeStepIndex = i
-  autoPrefillDealPrice(item)
 }
 function itemBack() {
   const item = activeItem.value
@@ -3608,7 +3641,6 @@ async function itemNext() {
   const nextIndex = item.activeStepIndex + 1
   item.unlockedSteps = new Set(item.unlockedSteps).add(nextIndex)
   item.activeStepIndex = nextIndex
-  autoPrefillDealPrice(item)
 }
 
 /** The native client script's own buttons — reused rather than reimplemented. */
@@ -4255,7 +4287,7 @@ watch(() => props.quotation, load)
                       <fieldset :disabled="activeItemLocked" style="border: none; padding: 0; margin: 0;">
                         <WizardStep
                           :frm="activeItem.frm"
-                          :fields="layoutFields(`item_${step.key}`, step.fields)"
+                          :fields="stepGridFields(step)"
                           :keep-read-only="layoutReadOnly(`item_${step.key}`)"
                           read-only-filter="exclude"
                         />
@@ -4302,7 +4334,7 @@ watch(() => props.quotation, load)
                           v-if="(step.key === 'volumes' || step.key === 'commercials') && Number(activeItem.frm.doc.separate_material_weight_kg)"
                           class="qw-margin-hint"
                         >
-                          Every ₹/kg figure<template v-if="step.key === 'commercials'">, the Deal Price included,</template>
+                          Every ₹/kg figure<template v-if="step.key === 'commercials'">, the Selling Rate included,</template>
                           is per kg of MS
                           (<strong>{{ Number(activeItem.frm.doc.ms_weight_kg).toLocaleString('en-IN') }} kg</strong>).
                           SS ({{ Number(activeItem.frm.doc.separate_material_weight_kg).toLocaleString('en-IN') }} kg) is
@@ -4310,23 +4342,74 @@ watch(() => props.quotation, load)
                           <strong>₹{{ Math.round(Number(activeItem.frm.doc.separate_material_cost)).toLocaleString('en-IN') }}</strong>,
                           and added to the Total Deal Value at the end.
                         </p>
-                        <p
-                          v-if="step.key === 'commercials' && minDealPriceForMargin(activeItem.frm)"
-                          class="qw-margin-hint"
-                        >
-                          Minimum deal price for a {{ MIN_PURE_MARGIN_PERCENT }}% margin:
-                          <strong>₹{{ minDealPriceForMargin(activeItem.frm).toFixed(2) }}/kg</strong>
-                        </p>
-                        <div v-if="step.key === 'commercials'" class="qw-derived__rows" style="margin-top: 16px;">
-                          <div
-                            v-for="row in commercialsMarginRows"
-                            :key="row.label"
-                            class="qw-derived__row"
-                            :class="{ 'qw-derived__row--low': row.low }"
+                        <!-- Price cards (23 Dec 2026): the margin is entered, the
+                             Selling Rate = Total FG Cost + Pure Margin is calculated. -->
+                        <div v-if="step.key === 'commercials' && commercialsCards" class="qw-bento">
+                          <div class="qw-bento__card">
+                            <div class="qw-bento__label"><LucideIcon name="lock" /> {{ commercialsCards.costLabel }}</div>
+                            <div class="qw-bento__value">{{ commercialsCards.cost }}</div>
+                            <div class="qw-bento__note">Includes overhead, freight, financial cost and commission.</div>
+                          </div>
+                          <!-- Navy like any editable field; red only below the floor
+                               (an always-orange card read as an error, 23 Dec 2026). -->
+                          <label
+                            class="qw-bento__card"
+                            :class="{
+                              'qw-bento__card--input': !activeItemLocked,
+                              'qw-bento__card--low': commercialsCards.marginLow
+                            }"
                           >
-                            <span class="qw-derived__k">{{ row.label }}</span>
-                            <span class="qw-derived__v">{{ row.value }}</span>
-                            <span v-if="row.warning" class="qw-derived__warning">{{ row.warning }}</span>
+                            <span class="qw-bento__label">{{ commercialsCards.marginLabel }}</span>
+                            <input
+                              class="qw-bento__input"
+                              type="number"
+                              step="0.01"
+                              inputmode="decimal"
+                              :value="commercialsCards.margin"
+                              :disabled="activeItemLocked"
+                              @change="setPureMargin"
+                            />
+                            <span class="qw-bento__note">
+                              <template v-if="commercialsCards.minMargin && commercialsCards.marginLow">
+                                Below {{ MIN_PURE_MARGIN_PERCENT }}% — enter at least ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg.
+                              </template>
+                              <template v-else-if="commercialsCards.minMargin">
+                                Minimum for {{ MIN_PURE_MARGIN_PERCENT }}%: ₹{{ commercialsCards.minMargin.toFixed(2) }}/kg
+                              </template>
+                              <template v-else>Enter the margin you want per kg.</template>
+                            </span>
+                          </label>
+                          <div class="qw-bento__card qw-bento__card--selling">
+                            <div>
+                              <div class="qw-bento__label">{{ commercialsCards.sellingLabel }} = Cost + Margin</div>
+                              <div class="qw-bento__note">
+                                <template v-if="commercialsCards.keepsQuotedRate">
+                                  Kept at the rate this sheet was quoted at. Edit the margin to price it from the margin.
+                                </template>
+                                <template v-else>Calculated. The quote is priced at this rate.</template>
+                              </div>
+                            </div>
+                            <div class="qw-bento__value qw-bento__value--selling">{{ commercialsCards.selling }}</div>
+                          </div>
+                          <div class="qw-bento__card qw-bento__card--small" :class="{ 'qw-bento__card--low': commercialsCards.marginLow }">
+                            <div class="qw-bento__label">Margin %</div>
+                            <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.marginPercent }}</div>
+                            <div class="qw-bento__note">
+                              {{ commercialsCards.marginLow ? `Below the ${MIN_PURE_MARGIN_PERCENT}% minimum` : 'Of the Selling Rate, for reference' }}
+                            </div>
+                          </div>
+                          <div class="qw-bento__card qw-bento__card--small">
+                            <div class="qw-bento__label">Commission (%)</div>
+                            <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.commission }}</div>
+                            <div class="qw-bento__note">Already in the cost above</div>
+                          </div>
+                          <div class="qw-bento__card qw-bento__card--small">
+                            <div class="qw-bento__label">Total Deal Value</div>
+                            <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.totalDealValue }}</div>
+                          </div>
+                          <div class="qw-bento__card qw-bento__card--small">
+                            <div class="qw-bento__label">Total Margin</div>
+                            <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.totalMargin }}</div>
                           </div>
                         </div>
                         <div v-if="step.key === 'complexity'" class="qw-step-actions">
@@ -4403,7 +4486,7 @@ watch(() => props.quotation, load)
                 <thead>
                   <tr>
                     <th>Item</th>
-                    <th>Deal price (₹/kg)</th>
+                    <th>Selling rate (₹/kg)</th>
                     <th>Qty</th>
                     <th>Weight (kg)</th>
                     <th>Built-up cost (₹/kg)</th>
@@ -6167,6 +6250,110 @@ watch(() => props.quotation, load)
   margin: 10px 0 0;
   font-size: 13px;
   color: #475569;
+}
+
+/* Commercials price cards: Cost and Margin side by side, the Selling Rate
+   across the full width, reference figures under it. */
+.qw-bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.qw-bento__card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border: 1px solid var(--qw-border);
+  border-radius: 12px;
+  background: #fff;
+  min-width: 0;
+}
+.qw-bento__card--input {
+  border-color: var(--qw-primary);
+  cursor: text;
+}
+.qw-bento__card--input:focus-within {
+  box-shadow: 0 0 0 3px rgba(11, 52, 101, 0.15);
+}
+.qw-bento__card--selling {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: #111827;
+  border-color: #111827;
+  color: #fff;
+}
+.qw-bento__card--selling .qw-bento__label,
+.qw-bento__card--selling .qw-bento__note {
+  color: #d1d5db;
+}
+.qw-bento__card--low {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+.qw-bento__card--low .qw-bento__note {
+  color: #b91c1c;
+}
+.qw-bento__card--low .qw-bento__input {
+  border-bottom-color: #dc2626;
+}
+.qw-bento__card--low:focus-within {
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+}
+.qw-bento__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+}
+.qw-bento__label :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+.qw-bento__value {
+  font: 800 26px/1.15 'Nunito', system-ui, sans-serif;
+  color: var(--qw-text);
+  overflow-wrap: anywhere;
+}
+.qw-bento__value--selling {
+  font-size: 32px;
+  color: #fff;
+  white-space: nowrap;
+}
+.qw-bento__value--small {
+  font-size: 20px;
+}
+.qw-bento__input {
+  width: 100%;
+  padding: 4px 0;
+  border: none;
+  border-bottom: 2px solid var(--qw-primary);
+  background: transparent;
+  font: 800 26px/1.15 'Nunito', system-ui, sans-serif;
+  color: var(--qw-text);
+  outline: none;
+}
+.qw-bento__input:disabled {
+  border-bottom-color: transparent;
+}
+.qw-bento__note {
+  font-size: 12px;
+  color: #64748b;
+}
+@media (max-width: 640px) {
+  .qw-bento {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .qw-bento__card--selling {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 .qw-quote-total {

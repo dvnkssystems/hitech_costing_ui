@@ -194,6 +194,9 @@ export const ITEM_STEPS = [
     key: 'commercials',
     title: 'Commercials',
     fields: [
+      // Selling Rate (INR/kg): Total FG Cost + Pure Margin, calculated. It
+      // and the margin are drawn on the step's own cards (COMMERCIALS_CARD_
+      // FIELDS in CostingWorksheetWizard.vue), not in the field grid.
       'deal_price_fg_inr_per_kg',
       // 'payment_terms_days' and 'transport_rate_inr_per_kg' hidden on
       // request — not needed for this workflow. Left as real fields on the
@@ -706,16 +709,46 @@ export function costingInputsError(frm, stepKey = null) {
  *  "Save item" instead of only at Review & Submit. */
 export const MIN_PURE_MARGIN_PERCENT = 20
 
-/** The lowest Deal Price - FG (INR/kg) that reaches the margin floor, from the
- *  backend's own formula (`costing_worksheet.py`): pure margin = deal price -
- *  Total FG Cost, margin % = pure margin / deal price. So the
- *  price is FG cost / (1 - floor), rounded UP to the paisa so
- *  typing it in really does clear the floor. Null until there is a cost.
- *  Saves the estimator guessing (₹190 gave 19.49% in testing). */
-export function minDealPriceForMargin(frm, floorPercent = MIN_PURE_MARGIN_PERCENT) {
-  const cost = Number(frm?.doc?.total_fg_cost_inr_kg) || 0
+/** The Selling Rate's precision: quoted to the paisa (`SELLING_RATE_PRECISION`
+ *  in costing_worksheet.py). */
+const SELLING_RATE_DECIMALS = 2
+const toPaisa = (n) => Math.round((n + Number.EPSILON) * 100) / 100
+
+/** A margin % to two decimals, cut rather than rounded, so a margin just under
+ *  the floor never reads as the floor: 19.9975 is "19.99%", not "20%".
+ *  Mirrors `margin_percent_text` in costing_worksheet.py. */
+export function marginPercentText(value) {
+  const cut = Math.floor((Number(value) || 0) * 100 + 1e-9) / 100
+  return `${cut.toFixed(2)}%`
+}
+
+/** The lowest Pure Margin (INR/kg) that reaches the margin floor, from the
+ *  backend's own formula (`costing_worksheet.py`, `_calculate_totals`):
+ *  Selling Rate S = (A + margin) / (1 - k), rounded to the paisa, where A is
+ *  Total FG Cost before the financial cost and k that cost's share of S
+ *  (commission included); margin % = (S - Total FG Cost) / S. Starts from the
+ *  exact answer and steps up a paisa at a time until the rounded rate really
+ *  clears the floor. Null until there is a cost. */
+export function minPureMarginForFloor(frm, floorPercent = MIN_PURE_MARGIN_PERCENT) {
+  const doc = frm?.doc ?? {}
+  const cost = Number(doc.total_fg_cost_inr_kg) || 0
   if (!(cost > 0)) return null
-  return Math.ceil((cost / (1 - floorPercent / 100)) * 100) / 100
+  const commission = 1 + (Number(doc.commission_percent) || 0) / 100
+  const finance = (Number(doc.financial_cost_inr_kg) || 0) * commission
+  const rate = Number(doc.deal_price_fg_inr_per_kg) || 0
+  const share = rate > 0 ? finance / rate : 0
+  const floor = floorPercent / 100
+  if (!(1 - share - floor > 0)) return null
+  const before = cost - finance
+  const percentFor = (margin) => {
+    const selling = Number((before + margin) / (1 - share)).toFixed(SELLING_RATE_DECIMALS) * 1
+    return selling > 0 ? (selling - (before + selling * share)) / selling : 0
+  }
+  let margin = Math.ceil(((floor * before) / (1 - share - floor)) * 100 - 1e-6) / 100
+  for (let i = 0; i < 100 && percentFor(margin) < floor; i++) margin = toPaisa(margin + 0.01)
+  // Rounding the rate up can clear the floor a paisa sooner.
+  for (let i = 0; i < 100 && margin > 0 && percentFor(toPaisa(margin - 0.01)) >= floor; i++) margin = toPaisa(margin - 0.01)
+  return margin
 }
 
 /** The area each side's paint is actually charged on, mirroring the backend's
@@ -771,14 +804,14 @@ export function accessoryCostShare(frm) {
 export function pureMarginError(frm) {
   const margin = Number(frm.doc?.pure_margin_percent) || 0
   if (margin >= MIN_PURE_MARGIN_PERCENT) return ''
-  const minPrice = minDealPriceForMargin(frm)
+  const minMargin = minPureMarginForFloor(frm)
   // Same reason as `volumesSplitError`: a margin of 19.999951% is below the
   // floor and must not read as "20.00%".
   return (
-    `Pure Margin % (${percent(margin)}) is below the minimum required margin of ${MIN_PURE_MARGIN_PERCENT}%. ` +
-    (minPrice
-      ? `Set Deal Price - FG to at least ₹${minPrice.toFixed(2)}/kg, or reduce cost.`
-      : 'Increase Deal Price - FG or reduce cost before continuing.')
+    `Pure Margin % (${marginPercentText(margin)}) is below the minimum required margin of ${MIN_PURE_MARGIN_PERCENT}%. ` +
+    (minMargin
+      ? `Set Pure Margin to at least ₹${minMargin.toFixed(2)}/kg, or reduce cost.`
+      : 'Increase the Pure Margin or reduce cost before continuing.')
   )
 }
 
