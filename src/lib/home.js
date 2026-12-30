@@ -127,12 +127,11 @@ async function quotationGrowth() {
  * Average `pure_margin_percent` across worksheets that actually reached a
  * real deal — `status === 'Quoted'` with a non-placeholder deal price.
  *
- * `pure_margin_percent` is `(deal_price - total_cost) / deal_price * 100`
- * (see `costing_worksheet.py`'s `_calculate_totals`), guarded only against
- * `deal_price_fg_inr_per_kg` being exactly 0 — not against it being a small
- * placeholder typed in before pricing is finalized. A Draft sheet with a
- * fully built-up cost but a stray `0.5` deal price blows this up to
- * something like -2600%, so restrict to Quoted worksheets and drop any row
+ * `pure_margin_percent` is `(deal_price - total_cost_of_tank) /
+ * total_cost_of_tank * 100` since 29 Dec 2026 (see `costing_worksheet.py`'s
+ * `_calculate_totals`). An old sheet with a stray placeholder deal price
+ * (say `0.5`, typed in before pricing was finalized) still reads as a huge
+ * negative margin, so restrict to Quoted worksheets and drop any row
  * whose deal price still looks like a placeholder.
  */
 async function averageMargin() {

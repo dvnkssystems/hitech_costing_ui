@@ -194,8 +194,8 @@ export const ITEM_STEPS = [
     key: 'commercials',
     title: 'Commercials',
     fields: [
-      // Selling Rate (INR/kg): Total FG Cost + Pure Margin, calculated. It
-      // and the margin are drawn on the step's own cards (COMMERCIALS_CARD_
+      // Selling Rate (INR/kg) = Total FG Cost, priced from the Overhead %. It,
+      // the overhead and the margin are drawn on the step's own cards (COMMERCIALS_CARD_
       // FIELDS in CostingWorksheetWizard.vue), not in the field grid.
       'deal_price_fg_inr_per_kg',
       // 'payment_terms_days' hidden on request — not needed for this
@@ -212,8 +212,9 @@ export const ITEM_STEPS = [
       // Per worksheet, on the whole unit price (SS included).
       'commission_percent',
       // The item's final built-up cost and margin, in the working sheets'
-      // order: Total Cost of Tank, the flat overhead (Costing Settings, 20%),
-      // MS Ex-Works, then Total FG Cost with freight, finance and commission.
+      // order: Total Cost of Tank, the Overhead % (per worksheet, defaulting
+      // from Costing Settings; it sets the price, 29 Dec 2026), MS Ex-Works,
+      // then Total FG Cost with freight, finance and commission.
       // Displayed only — never recomputed here.
       'total_cost_of_tank_inr_kg',
       'overhead_percent',
@@ -702,21 +703,16 @@ export function costingInputsError(frm, stepKey = null) {
   return ''
 }
 
-/** Mirrors the backend's submit-time floor (`costing_worksheet.py`,
- *  `MIN_PURE_MARGIN_INR_KG`): the Selling Rate must cover Total FG Cost, so
- *  Pure Margin (INR/kg) may not go below ₹0. Total FG Cost already carries the
- *  20% overhead; the old "Pure Margin % >= 20" check stacked a second 20% on
- *  it (client, 23 Dec 2026). Run here too, on the Commercials step itself, so
- *  a negative margin is caught before "Save item", not only at submit. */
-export const MIN_PURE_MARGIN_INR_KG = 0
+/** Mirrors the backend's floor (`costing_worksheet.py`,
+ *  `MIN_OVERHEAD_PERCENT`): the price comes from the Overhead % and the
+ *  Selling Rate is Total FG Cost (Aniruddha via Simran, 29 Dec 2026), so the
+ *  only floor is an overhead of 0% or more. Checked here too so "Save item"
+ *  is held back before the server refuses it. */
+export const MIN_OVERHEAD_PERCENT = 0
 
-/** To the paisa, as the Selling Rate is quoted (`SELLING_RATE_PRECISION` in
- *  costing_worksheet.py). */
-const toPaisa = (n) => Math.round((n + Number.EPSILON) * 100) / 100
-
-/** Pure Margin (INR/kg) to the paisa, as the backend checks it. */
-export function pureMarginPaisa(frm) {
-  return toPaisa(Number(frm?.doc?.pure_margin_inr_kg) || 0)
+/** Whether the worksheet's Overhead % is below the floor. */
+export function overheadNegative(frm) {
+  return (Number(frm?.doc?.overhead_percent) || 0) < MIN_OVERHEAD_PERCENT
 }
 
 /** A margin % to two decimals, cut rather than rounded (19.9975 is "19.99%").
@@ -776,12 +772,11 @@ export function accessoryCostShare(frm) {
   }
 }
 
-export function pureMarginError(frm) {
-  const margin = pureMarginPaisa(frm)
-  if (margin >= MIN_PURE_MARGIN_INR_KG) return ''
+export function overheadError(frm) {
+  if (!overheadNegative(frm)) return ''
   return (
-    `Pure Margin (${margin < 0 ? '−' : ''}₹${Math.abs(margin).toFixed(2)}/kg) is below zero: the Selling Rate does not cover Total FG Cost. ` +
-    'Increase the Pure Margin or reduce cost before continuing.'
+    `Overhead (${Number(frm.doc.overhead_percent)}%) can't be negative: the Selling Rate would fall below the Total Cost of Tank. ` +
+    'Enter 0 or more before continuing.'
   )
 }
 

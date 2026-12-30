@@ -69,12 +69,11 @@ EXIM_DATE_FIELDS,
   costingInputsError,
   plainError,
   marginPercentText,
-  pureMarginPaisa,
   paintAreaCharged,
   flatWallAddOnArea,
   accessoryCostShare,
-  pureMarginError,
-  MIN_PURE_MARGIN_INR_KG
+  overheadError,
+  overheadNegative
 } from '@/lib/costingWorksheetWizard'
 import { call, metaFetcher, hasBackend } from '@/lib/frappe'
 import { downloadRecordPdf } from '@/lib/rowActions'
@@ -1854,15 +1853,18 @@ watch([() => quotationHeaderFrm.value?.doc?.currency, () => quotationHeaderFrm.v
   if (quotationHeaderFrm.value) scheduleExchangeRateLookup()
 })
 
-/** The Commercials step's price cards (Aniket sir via Simran, 23 Dec 2026):
- *  Total FG Cost and the Pure Margin entered side by side, the Selling Rate
- *  they make (Cost + Margin) across the full width, and Margin %, Commission,
- *  Total Deal Value and Total Margin under it for reference. The margin is
- *  the one input; the Selling Rate is calculated and is what the quote uses
+/** The Commercials step's price cards (Aniruddha via Simran, 29 Dec 2026,
+ *  "same as excel"): Total Cost of Tank and the Overhead % entered side by
+ *  side, the Selling Rate they make (= Total FG Cost) across the full width,
+ *  and Margin, Margin %, Total Deal Value, Total Margin, Commission and the
+ *  quote's freight under it for reference. The Overhead % is the one input;
+ *  the Selling Rate is calculated and is what the quote uses
  *  (`_calculate_totals` in costing_worksheet.py). These fields are drawn only
  *  on the cards: `derivedFieldnames` keeps them off the Calculated rail and
- *  `commercialsGridFields` off the field grid. */
+ *  `stepGridFields` off the field grid. */
 const COMMERCIALS_CARD_FIELDS = new Set([
+  'total_cost_of_tank_inr_kg',
+  'overhead_percent',
   'total_fg_cost_inr_kg',
   'pure_margin_inr_kg',
   'deal_price_fg_inr_per_kg',
@@ -1934,10 +1936,7 @@ function derivedRows(frm, fieldnames) {
       }
       let low = false
       let warning = ''
-      if (fieldname === 'pure_margin_percent' && pureMarginPaisa(frm) < MIN_PURE_MARGIN_INR_KG) {
-        low = true
-        warning = 'Below cost'
-      } else if (
+      if (
         // A Container Type is picked but nothing fits (0 either way it's
         // oriented, see costing_worksheet.py's _calculate_container_fit) --
         // flag it the same way a below-minimum margin is flagged, so 0 reads
@@ -1999,23 +1998,29 @@ const commercialsCards = computed(() => {
   if (!frm || activeItemStep.value?.key !== 'commercials') return null
   const doc = frm.doc ?? {}
   const label = (fieldname, fallback) => frm.fields_dict?.[fieldname]?.df?.label || fallback
-  const marginPercent = Number(doc.pure_margin_percent) || 0
   return {
-    costLabel: label('total_fg_cost_inr_kg', 'Total FG Cost (INR/kg)'),
-    cost: money(doc.total_fg_cost_inr_kg),
-    marginLabel: label('pure_margin_inr_kg', 'Pure Margin (INR/kg)'),
-    margin: doc.pure_margin_inr_kg == null ? '' : flt(doc.pure_margin_inr_kg, 2),
+    costLabel: label('total_cost_of_tank_inr_kg', 'Total Cost of Tank (INR/kg)'),
+    cost: money(doc.total_cost_of_tank_inr_kg),
+    overheadLabel: label('overhead_percent', 'Overhead (%)'),
+    overhead: doc.overhead_percent == null ? '' : Number(doc.overhead_percent),
+    // The only floor: an overhead of 0% or more (29 Dec 2026).
+    overheadNegative: overheadNegative(frm),
     sellingLabel: label('deal_price_fg_inr_per_kg', 'Selling Rate (INR/kg)'),
     selling: money(doc.deal_price_fg_inr_per_kg),
-    marginPercent: marginPercentText(marginPercent),
-    // The only floor: the Selling Rate must cover Total FG Cost (23 Dec 2026).
-    marginNegative: pureMarginPaisa(frm) < MIN_PURE_MARGIN_INR_KG,
+    fgCost: money(doc.total_fg_cost_inr_kg),
+    marginLabel: label('pure_margin_inr_kg', 'Margin (INR/kg)'),
+    margin: money(doc.pure_margin_inr_kg),
+    marginPercent: marginPercentText(Number(doc.pure_margin_percent) || 0),
     commission: percent(Number(doc.commission_percent) || 0, 2),
     totalDealValue: moneyTotal(doc.total_deal_value),
     totalMargin: moneyTotal(doc.total_margin),
     // A worksheet priced before 23 Dec 2026 keeps its quoted rate until its
-    // margin is edited (`_set_pricing_basis`).
-    keepsQuotedRate: doc.pricing_basis === 'Deal Price',
+    // Overhead % is edited (`_set_pricing_basis`). Those sheets have no basis
+    // stored until their first recalculation, so a blank basis on a saved
+    // sheet with a rate counts too.
+    keepsQuotedRate:
+      doc.pricing_basis === 'Deal Price' ||
+      (!doc.pricing_basis && !doc.__islocal && Number(doc.deal_price_fg_inr_per_kg) > 0),
     // The quotation's Freight & Logistics line per kg, for reference only: it
     // is not in Total FG Cost (client, 23 Dec 2026). Null until the Exim
     // step has priced it.
@@ -2025,29 +2030,28 @@ const commercialsCards = computed(() => {
   }
 })
 
-/** A below-floor margin message from an earlier "Save item" no longer holds
- *  once the margin (or the cost under it) has moved: show the current one, or
- *  clear it when the margin now clears the floor. */
+/** A below-floor overhead message from an earlier "Save item" no longer
+ *  holds once the overhead has moved: show the current one, or clear it. */
 watch(
-  () => [activeItem.value?.frm?.doc?.pure_margin_inr_kg, activeItem.value?.frm?.doc?.total_fg_cost_inr_kg],
+  () => activeItem.value?.frm?.doc?.overhead_percent,
   () => {
     const item = activeItem.value
-    if (!item?.frm || !String(item.stepError || '').startsWith('Pure Margin (')) return
-    item.stepError = pureMarginError(item.frm)
+    if (!item?.frm || !String(item.stepError || '').startsWith('Overhead (')) return
+    item.stepError = overheadError(item.frm)
   }
 )
 
-/** The margin card's input. `set_value` runs the DocType script's change
- *  handler, which recalculates with `changed_field = pure_margin_inr_kg`, so
- *  the server prices the Selling Rate from it. */
-function setPureMargin(event) {
+/** The overhead card's input. `set_value` runs the DocType script's change
+ *  handler, which recalculates with `changed_field = overhead_percent`, so
+ *  the server prices the Selling Rate from it (and refuses a negative one). */
+function setOverhead(event) {
   const frm = activeItem.value?.frm
   if (!frm || activeItemLocked.value) return
   const raw = String(event?.target?.value ?? '').trim()
   const value = raw === '' ? 0 : Number(raw)
   if (!Number.isFinite(value)) return
-  if (flt(value, 2) === flt(frm.doc?.pure_margin_inr_kg, 2) && frm.doc?.pricing_basis === 'Pure Margin') return
-  frm.set_value('pure_margin_inr_kg', flt(value, 2))
+  if (value === Number(frm.doc?.overhead_percent) && frm.doc?.pricing_basis === 'Overhead') return
+  frm.set_value('overhead_percent', value)
 }
 
 /**
@@ -3591,9 +3595,9 @@ async function itemNext() {
     }
   }
   if (step.key === 'commercials') {
-    const marginError = pureMarginError(item.frm)
-    if (marginError) {
-      item.stepError = marginError
+    const floorError = overheadError(item.frm)
+    if (floorError) {
+      item.stepError = floorError
       return
     }
   }
@@ -4347,58 +4351,63 @@ watch(() => props.quotation, load)
                           <strong>₹{{ Math.round(Number(activeItem.frm.doc.separate_material_cost)).toLocaleString('en-IN') }}</strong>,
                           and added to the Total Deal Value at the end.
                         </p>
-                        <!-- Price cards (23 Dec 2026): the margin is entered, the
-                             Selling Rate = Total FG Cost + Pure Margin is calculated. -->
+                        <!-- Price cards (29 Dec 2026): the Overhead % is entered, the
+                             Selling Rate = Total FG Cost is calculated, as in the
+                             client's Excel. -->
                         <div v-if="step.key === 'commercials' && commercialsCards" class="qw-bento">
                           <div class="qw-bento__card">
                             <div class="qw-bento__label"><LucideIcon name="lock" /> {{ commercialsCards.costLabel }}</div>
                             <div class="qw-bento__value">{{ commercialsCards.cost }}</div>
-                            <div class="qw-bento__note">Includes overhead, freight, financial cost and commission.</div>
+                            <div class="qw-bento__note">Material, paint, accessories, labour and processing, before overhead.</div>
                           </div>
-                          <!-- Navy like any editable field; red only below the floor
-                               (an always-orange card read as an error, 23 Dec 2026). -->
+                          <!-- Navy like any editable field; red only below the floor. -->
                           <label
                             class="qw-bento__card"
                             :class="{
                               'qw-bento__card--input': !activeItemLocked,
-                              'qw-bento__card--low': commercialsCards.marginNegative
+                              'qw-bento__card--low': commercialsCards.overheadNegative
                             }"
                           >
-                            <span class="qw-bento__label">{{ commercialsCards.marginLabel }}</span>
+                            <span class="qw-bento__label">{{ commercialsCards.overheadLabel }}</span>
                             <input
                               class="qw-bento__input"
                               type="number"
                               step="0.01"
+                              min="0"
                               inputmode="decimal"
-                              :value="commercialsCards.margin"
+                              :value="commercialsCards.overhead"
                               :disabled="activeItemLocked"
-                              @change="setPureMargin"
+                              @change="setOverhead"
                             />
                             <span class="qw-bento__note">
-                              <template v-if="commercialsCards.marginNegative">
-                                Negative margin — selling below cost. Set ₹0 or more to save.
+                              <template v-if="commercialsCards.overheadNegative">
+                                Overhead can't be negative. Enter 0 or more to save.
                               </template>
-                              <template v-else>Must cover cost: ₹0/kg or more.</template>
+                              <template v-else>Sets the Selling Rate. Defaults from Costing Settings.</template>
                             </span>
                           </label>
                           <div class="qw-bento__card qw-bento__card--selling">
                             <div>
-                              <div class="qw-bento__label">{{ commercialsCards.sellingLabel }} = Cost + Margin</div>
+                              <div class="qw-bento__label">{{ commercialsCards.sellingLabel }} = Total FG Cost</div>
                               <div class="qw-bento__note">
                                 <template v-if="commercialsCards.keepsQuotedRate">
-                                  Kept at the rate this sheet was quoted at. Edit the margin to price it from the margin.
+                                  Kept at the rate this sheet was quoted at (Total FG Cost {{ commercialsCards.fgCost }}).
+                                  Edit the Overhead % to price it from cost.
                                 </template>
-                                <template v-else>Calculated. The quote is priced at this rate.</template>
+                                <template v-else>(Ex-Works + freight + financial cost) × (1 + Commission). The quote is priced at this rate.</template>
                               </div>
                             </div>
                             <div class="qw-bento__value qw-bento__value--selling">{{ commercialsCards.selling }}</div>
                           </div>
-                          <div class="qw-bento__card qw-bento__card--small" :class="{ 'qw-bento__card--low': commercialsCards.marginNegative }">
+                          <div class="qw-bento__card qw-bento__card--small">
+                            <div class="qw-bento__label">{{ commercialsCards.marginLabel }}</div>
+                            <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.margin }}</div>
+                            <div class="qw-bento__note">Selling Rate − Total Cost of Tank, for reference</div>
+                          </div>
+                          <div class="qw-bento__card qw-bento__card--small">
                             <div class="qw-bento__label">Margin %</div>
                             <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.marginPercent }}</div>
-                            <div class="qw-bento__note">
-                              {{ commercialsCards.marginNegative ? 'Negative — below cost' : 'Of the Selling Rate, for reference' }}
-                            </div>
+                            <div class="qw-bento__note">Of the Total Cost of Tank, for reference</div>
                           </div>
                           <div class="qw-bento__card qw-bento__card--small">
                             <div class="qw-bento__label">Commission (%)</div>
@@ -4415,7 +4424,7 @@ watch(() => props.quotation, load)
                           </div>
                           <!-- Reference only: freight is the quotation's own line,
                                not in the cost above (client, 23 Dec 2026). -->
-                          <div class="qw-bento__card qw-bento__card--small qw-bento__card--wide">
+                          <div class="qw-bento__card qw-bento__card--small">
                             <div class="qw-bento__label">Quote Freight (INR/kg)</div>
                             <div class="qw-bento__value qw-bento__value--small">{{ commercialsCards.quoteFreight ?? '—' }}</div>
                             <div class="qw-bento__note">
@@ -4475,8 +4484,8 @@ watch(() => props.quotation, load)
                 </button>
                 <button
                   type="button"
-                  :disabled="activeItem.saving || (activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX && (activeItemLocked || commercialsCards?.marginNegative))"
-                  :title="activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX && commercialsCards?.marginNegative ? 'Pure Margin is below ₹0: the Selling Rate must cover Total FG Cost' : undefined"
+                  :disabled="activeItem.saving || (activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX && (activeItemLocked || commercialsCards?.overheadNegative))"
+                  :title="activeItem.activeStepIndex === COMMERCIALS_STEP_INDEX && commercialsCards?.overheadNegative ? `Overhead % can't be negative` : undefined"
                   @click="itemNext"
                   class="qw-next-btn"
                 >
@@ -6214,9 +6223,7 @@ watch(() => props.quotation, load)
   padding: 10px 11px;
 }
 
-/* Pure Margin below ₹0 — mirrors the backend's own submit-time floor (see
-   MIN_PURE_MARGIN_INR_KG in costingWorksheetWizard.js and costing_worksheet.py's
-   _validate_before_submit). */
+/* A calculated value flagged on the rail, e.g. a container nothing fits in. */
 .qw-derived__row--low .qw-derived__v {
   background: rgba(230, 57, 70, .08);
   border-color: #E63946;
@@ -6293,9 +6300,6 @@ watch(() => props.quotation, load)
 }
 .qw-bento__card--input:focus-within {
   box-shadow: 0 0 0 3px rgba(11, 52, 101, 0.15);
-}
-.qw-bento__card--wide {
-  grid-column: 1 / -1;
 }
 .qw-bento__card--selling {
   grid-column: 1 / -1;
